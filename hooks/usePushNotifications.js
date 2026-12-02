@@ -8,7 +8,7 @@ export default function usePushNotifications() {
   }, []);
 
   async function registerServiceWorker() {
-    if (!("serviceWorker" in navigator)) return;
+    if (!("serviceWorker" in navigator)) return; 
 
     try {
       await navigator.serviceWorker.register("/sw.js");
