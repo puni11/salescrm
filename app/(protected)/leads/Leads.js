@@ -9,11 +9,9 @@ import {
   Pencil,
   Sheet,
   ChevronDown,
-  ChevronRight,
   Table2,
   Users,
   Type,
-  Mail,
   Phone,
   BookOpen,
   Globe,
@@ -31,6 +29,7 @@ import {
   ChevronLeft,
   Video,
   SendIcon,
+  Target,
 } from "lucide-react";
 import toast from "react-hot-toast";
 import DashboardStats from "@/component/DashboardStats";
@@ -45,6 +44,7 @@ import MobileFilter from "@/component/MobileFilters";
 import FolloUpModal from "@/component/FolloUpModal";
 import OtherCourseModal from "@/component/OtherCourseModal";
 import ChangeCounsellor from "@/component/ChangeCounsellorModal";
+import TargetsSidebar from "@/component/TargetsSidebar";
 
 // --- CONSTANTS ---
 const PROFILES = ["student", "fresher", "professional", "business", "other"];
@@ -215,13 +215,23 @@ export default function App({ session }) {
   const [waPreviewLeadId, setWaPreviewLeadId] = useState("");
   const [waSendResults, setWaSendResults] = useState(null);
   const [waError, setWaError] = useState("");
-const [bulkAction, setBulkAction] = useState("");
-const [bulkLoading, setBulkLoading] = useState(false);
-const [bulkCounsellor, setBulkCounsellor] = useState("");
-const [bulkCourse, setBulkCourse] = useState("");
+  const [bulkAction, setBulkAction] = useState("");
+  const [bulkLoading, setBulkLoading] = useState(false);
+  const [bulkCounsellor, setBulkCounsellor] = useState("");
+  const [bulkCourse, setBulkCourse] = useState("");
   const [fromFilter, setFromFilter] = useState(() => fromUrl("from", "All"));
   const [searchOpen, setSearchOpen] = useState(false);
   const searchRef = useRef(null);
+
+  // Targets sidebar
+  const [isTargetsOpen, setIsTargetsOpen] = useState(false);
+  const [achievementMonth, setAchievementMonth] = useState(() => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+  });
+  const [achievementReport, setAchievementReport] = useState(null);
+  const [achievementLoading, setAchievementLoading] = useState(false);
+  const [expandedCounsellor, setExpandedCounsellor] = useState(null);
 
   // Modals & Drawers
   const [isAddLeadOpen, setIsAddLeadOpen] = useState(false);
@@ -366,6 +376,44 @@ const [bulkCourse, setBulkCourse] = useState("");
     }
   };
 
+  // Monthly target & achievement (admin only)
+  const fetchAchievementReport = async () => {
+    if (session?.user?.role !== "admin") return;
+
+    setAchievementLoading(true);
+
+    try {
+      const response = await fetch(`/api/achievement?month=${achievementMonth}`);
+      const result = await response.json();
+
+      if (!response.ok || !result.success) {
+        throw new Error(result.message || "Failed to fetch achievement");
+      }
+
+      setAchievementReport(result);
+    } catch (error) {
+      console.error("Achievement report error:", error);
+      toast.error(error.message || "Failed to load achievement report");
+    } finally {
+      setAchievementLoading(false);
+    }
+  };
+
+  // Only fetch when the sidebar is open (and re-fetch when the month changes)
+  useEffect(() => {
+    if (session?.user?.role === "admin" && isTargetsOpen) {
+      fetchAchievementReport();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [achievementMonth, session?.user?.role, isTargetsOpen]);
+
+  const formatINR = (amount = 0) =>
+    new Intl.NumberFormat("en-IN", {
+      style: "currency",
+      currency: "INR",
+      maximumFractionDigits: 0,
+    }).format(amount);
+
   useEffect(() => {
     fetchLeads();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -480,286 +528,287 @@ const [bulkCourse, setBulkCourse] = useState("");
     // ISO date or timestamp
     return new Date(value).toLocaleDateString("en-IN");
   };
-const toggleLeadSelection = (lead) => {
-  const id = String(getLeadId(lead));
-  setSelectedLeadIds((prev) =>
-    prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
-  );
-  setSelectedLeadRecords((prev) => {
-    const updated = { ...prev };
-    if (updated[id]) delete updated[id];
-    else updated[id] = lead;
-    return updated;
-  });
-};
 
-const toggleSelectAll = () => {
-  const currentIds = leads.map((lead) => String(getLeadId(lead)));
-  const allSelected = currentIds.length > 0 && currentIds.every((id) => selectedLeadIds.includes(id));
-  if (allSelected) {
-    setSelectedLeadIds((prev) => prev.filter((id) => !currentIds.includes(id)));
+  const toggleLeadSelection = (lead) => {
+    const id = String(getLeadId(lead));
+    setSelectedLeadIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
     setSelectedLeadRecords((prev) => {
       const updated = { ...prev };
-      currentIds.forEach((id) => delete updated[id]);
+      if (updated[id]) delete updated[id];
+      else updated[id] = lead;
       return updated;
     });
-  } else {
-    setSelectedLeadIds((prev) => [...new Set([...prev, ...currentIds])]);
-    setSelectedLeadRecords((prev) => {
-      const updated = { ...prev };
-      leads.forEach((lead) => { updated[String(getLeadId(lead))] = lead; });
-      return updated;
-    });
-  }
-};
-
-const clearSelection = () => {
-  setSelectedLeadIds([]);
-  setSelectedLeadRecords({});
-  setBulkAction("");
-  setBulkError("");
-  setBulkCounsellor("");
-  setBulkCourse("");
-  setIsBulkWhatsAppOpen(false);
-  setWaError("");
-  setWaSendResults(null);
-};
-
-const selectedLeads = selectedLeadIds.map((id) => selectedLeadRecords[id]).filter(Boolean);
-const selectedTemplate = waTemplates.find((template) => String(template.id) === String(waTemplateId));
-
-const getTemplateBody = (template) =>
-  template?.components?.find((component) => String(component.type).toUpperCase() === "BODY")?.text || "";
-
-const getTemplateVariables = (template) => {
-  const matches = [...getTemplateBody(template).matchAll(/\{\{\s*(\d+)\s*\}\}/g)];
-  return [...new Set(matches.map((match) => match[1]))].sort((a, b) => Number(a) - Number(b));
-};
-
-const getLeadFieldValue = (lead, field) => {
-  const values = {
-    name: lead?.name,
-    course: lead?.course,
-    phone: lead?.phone,
-    status: lead?.status,
-    source: lead?.source,
-    email: lead?.email,
-    counsellor: lead?.assignedTo?.name,
-    tag: lead?.tags?.[0],
   };
-  return String(values[field] ?? "");
-};
 
-const getRecipientVariables = (lead) => {
-  const variables = {};
-  Object.entries(waVariableMappings).forEach(([number, mapping]) => {
-    variables[number] = mapping?.type === "fixed"
-      ? (mapping.value || "")
-      : getLeadFieldValue(lead, mapping?.value || "name");
-  });
-  return variables;
-};
-
-const getRenderedPreview = (lead) => {
-  if (!selectedTemplate) return "";
-  const variables = getRecipientVariables(lead);
-  return getTemplateBody(selectedTemplate).replace(/\{\{\s*(\d+)\s*\}\}/g, (_, number) =>
-    variables[number] || `{{${number}}}`
-  );
-};
-
-const handleWaTemplateChange = (id) => {
-  setWaTemplateId(id);
-  setWaSendResults(null);
-  setWaError("");
-  const template = waTemplates.find((item) => String(item.id) === String(id));
-  const mappings = {};
-  getTemplateVariables(template).forEach((number) => {
-    mappings[number] = { type: "field", value: "name" };
-  });
-  setWaVariableMappings(mappings);
-  if (selectedLeads[0]) setWaPreviewLeadId(String(getLeadId(selectedLeads[0])));
-};
-
-const sendBulkWhatsApp = async () => {
-  if (!selectedTemplate) return setWaError("Please select an approved template.");
-  if (!selectedLeads.length) return setWaError("Please select at least one lead.");
-
-  const recipients = selectedLeads.map((lead) => ({
-    name: lead.name || "",
-    mobile: lead.phone || "",
-    variables: getRecipientVariables(lead),
-  }));
-
-  const invalid = recipients.filter((recipient) => {
-    const phone = String(recipient.mobile).replace(/\D/g, "");
-    return phone.length < 10;
-  });
-  if (invalid.length) {
-    return setWaError(`${invalid.length} selected lead(s) have invalid phone numbers. Please correct or deselect them.`);
-  }
-
-  for (const number of getTemplateVariables(selectedTemplate)) {
-    const mapping = waVariableMappings[number];
-    if (!mapping || (mapping.type === "fixed" && !String(mapping.value || "").trim())) {
-      return setWaError(`Please configure variable {{${number}}}.`);
-    }
-  }
-
-  setWaSending(true);
-  setWaError("");
-  setWaSendResults(null);
-  try {
-    const header = selectedTemplate.components?.find(
-      (component) => String(component.type).toUpperCase() === "HEADER"
-    );
-    const mediaUrl = header?.image_url || header?.example?.header_handle?.[0] || "";
-    const response = await fetch("/api/whatsapp/bulk-broadcast", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        templateId: selectedTemplate.id,
-        templateName: selectedTemplate.name,
-        campName: waCampaignName || `CRM Bulk - ${selectedTemplate.name}`,
-        recipients,
-        mediaUrl,
-        mediaType: header?.format?.toLowerCase() || "",
-      }),
-    });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(data.message || "Broadcast failed");
-    setWaSendResults(data);
-    if (data.successCount > 0) toast.success(`${data.successCount} WhatsApp message(s) accepted`);
-    if (data.failedCount > 0) {
-      setWaError(`${data.failedCount} message(s) failed. Review the results below.`);
-    } else {
-      setIsBulkWhatsAppOpen(false);
-      setSelectedLeadIds([]);
-      setSelectedLeadRecords({});
-    }
-  } catch (error) {
-    setWaError(error.message || "Unable to send WhatsApp messages.");
-  } finally {
-    setWaSending(false);
-  }
-};
-
-const handleBulkAction = async () => {
-  if (!selectedLeadIds.length) return;
-
-  const selectedCounsellorData = counsellors.find(
-    (item) => item.id === bulkCounsellor
-  );
-
-  if (bulkAction === "counsellor" && !selectedCounsellorData) {
-    setBulkError("Please select a valid counsellor.");
-    return;
-  }
-
-  if (bulkAction === "course" && !bulkCourse) {
-    setBulkError("Please select a course.");
-    return;
-  }
-
-  setBulkLoading(true);
-  setBulkError("");
-
-  try {
-    const results = await Promise.allSettled(
-      selectedLeadIds.map(async (id) => {
-        let url = `/api/contact/${id}`;
-        let method = "DELETE";
-        let body;
-
-        if (bulkAction === "counsellor") {
-          url += "/change-counsellor";
-          method = "POST";
-
-          body = {
-            counsellorId: selectedCounsellorData.id,
-            counsellorName: selectedCounsellorData.name,
-          };
-        }
-
-        if (bulkAction === "course") {
-          url += "/otherCourse";
-          method = "POST";
-
-          body = {
-            otherCourse: bulkCourse,
-          };
-        }
-
-        const response = await fetch(url, {
-          method,
-          ...(body && {
-            headers: {
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify(body),
-          }),
-        });
-
-        const data = await response.json().catch(() => ({}));
-
-        if (!response.ok) {
-          throw new Error(data.message || `Failed to update lead ${id}`);
-        }
-
-        return id;
-      })
-    );
-
-    const failedIds = results
-      .map((result, index) =>
-        result.status === "rejected"
-          ? selectedLeadIds[index]
-          : null
-      )
-      .filter(Boolean);
-
-    const successCount = results.length - failedIds.length;
-
-    if (failedIds.length > 0) {
-      setSelectedLeadIds(failedIds);
+  const toggleSelectAll = () => {
+    const currentIds = leads.map((lead) => String(getLeadId(lead)));
+    const allSelected = currentIds.length > 0 && currentIds.every((id) => selectedLeadIds.includes(id));
+    if (allSelected) {
+      setSelectedLeadIds((prev) => prev.filter((id) => !currentIds.includes(id)));
       setSelectedLeadRecords((prev) => {
-        const updated = {};
-        failedIds.forEach((id) => { if (prev[id]) updated[id] = prev[id]; });
+        const updated = { ...prev };
+        currentIds.forEach((id) => delete updated[id]);
         return updated;
       });
+    } else {
+      setSelectedLeadIds((prev) => [...new Set([...prev, ...currentIds])]);
+      setSelectedLeadRecords((prev) => {
+        const updated = { ...prev };
+        leads.forEach((lead) => { updated[String(getLeadId(lead))] = lead; });
+        return updated;
+      });
+    }
+  };
 
-      setBulkError(
-        `${successCount} leads updated successfully. ${failedIds.length} failed. You can retry the failed leads.`
+  const clearSelection = () => {
+    setSelectedLeadIds([]);
+    setSelectedLeadRecords({});
+    setBulkAction("");
+    setBulkError("");
+    setBulkCounsellor("");
+    setBulkCourse("");
+    setIsBulkWhatsAppOpen(false);
+    setWaError("");
+    setWaSendResults(null);
+  };
+
+  const selectedLeads = selectedLeadIds.map((id) => selectedLeadRecords[id]).filter(Boolean);
+  const selectedTemplate = waTemplates.find((template) => String(template.id) === String(waTemplateId));
+
+  const getTemplateBody = (template) =>
+    template?.components?.find((component) => String(component.type).toUpperCase() === "BODY")?.text || "";
+
+  const getTemplateVariables = (template) => {
+    const matches = [...getTemplateBody(template).matchAll(/\{\{\s*(\d+)\s*\}\}/g)];
+    return [...new Set(matches.map((match) => match[1]))].sort((a, b) => Number(a) - Number(b));
+  };
+
+  const getLeadFieldValue = (lead, field) => {
+    const values = {
+      name: lead?.name,
+      course: lead?.course,
+      phone: lead?.phone,
+      status: lead?.status,
+      source: lead?.source,
+      email: lead?.email,
+      counsellor: lead?.assignedTo?.name,
+      tag: lead?.tags?.[0],
+    };
+    return String(values[field] ?? "");
+  };
+
+  const getRecipientVariables = (lead) => {
+    const variables = {};
+    Object.entries(waVariableMappings).forEach(([number, mapping]) => {
+      variables[number] = mapping?.type === "fixed"
+        ? (mapping.value || "")
+        : getLeadFieldValue(lead, mapping?.value || "name");
+    });
+    return variables;
+  };
+
+  const getRenderedPreview = (lead) => {
+    if (!selectedTemplate) return "";
+    const variables = getRecipientVariables(lead);
+    return getTemplateBody(selectedTemplate).replace(/\{\{\s*(\d+)\s*\}\}/g, (_, number) =>
+      variables[number] || `{{${number}}}`
+    );
+  };
+
+  const handleWaTemplateChange = (id) => {
+    setWaTemplateId(id);
+    setWaSendResults(null);
+    setWaError("");
+    const template = waTemplates.find((item) => String(item.id) === String(id));
+    const mappings = {};
+    getTemplateVariables(template).forEach((number) => {
+      mappings[number] = { type: "field", value: "name" };
+    });
+    setWaVariableMappings(mappings);
+    if (selectedLeads[0]) setWaPreviewLeadId(String(getLeadId(selectedLeads[0])));
+  };
+
+  const sendBulkWhatsApp = async () => {
+    if (!selectedTemplate) return setWaError("Please select an approved template.");
+    if (!selectedLeads.length) return setWaError("Please select at least one lead.");
+
+    const recipients = selectedLeads.map((lead) => ({
+      name: lead.name || "",
+      mobile: lead.phone || "",
+      variables: getRecipientVariables(lead),
+    }));
+
+    const invalid = recipients.filter((recipient) => {
+      const phone = String(recipient.mobile).replace(/\D/g, "");
+      return phone.length < 10;
+    });
+    if (invalid.length) {
+      return setWaError(`${invalid.length} selected lead(s) have invalid phone numbers. Please correct or deselect them.`);
+    }
+
+    for (const number of getTemplateVariables(selectedTemplate)) {
+      const mapping = waVariableMappings[number];
+      if (!mapping || (mapping.type === "fixed" && !String(mapping.value || "").trim())) {
+        return setWaError(`Please configure variable {{${number}}}.`);
+      }
+    }
+
+    setWaSending(true);
+    setWaError("");
+    setWaSendResults(null);
+    try {
+      const header = selectedTemplate.components?.find(
+        (component) => String(component.type).toUpperCase() === "HEADER"
       );
+      const mediaUrl = header?.image_url || header?.example?.header_handle?.[0] || "";
+      const response = await fetch("/api/whatsapp/bulk-broadcast", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          templateId: selectedTemplate.id,
+          templateName: selectedTemplate.name,
+          campName: waCampaignName || `CRM Bulk - ${selectedTemplate.name}`,
+          recipients,
+          mediaUrl,
+          mediaType: header?.format?.toLowerCase() || "",
+        }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || "Broadcast failed");
+      setWaSendResults(data);
+      if (data.successCount > 0) toast.success(`${data.successCount} WhatsApp message(s) accepted`);
+      if (data.failedCount > 0) {
+        setWaError(`${data.failedCount} message(s) failed. Review the results below.`);
+      } else {
+        setIsBulkWhatsAppOpen(false);
+        setSelectedLeadIds([]);
+        setSelectedLeadRecords({});
+      }
+    } catch (error) {
+      setWaError(error.message || "Unable to send WhatsApp messages.");
+    } finally {
+      setWaSending(false);
+    }
+  };
 
+  const handleBulkAction = async () => {
+    if (!selectedLeadIds.length) return;
+
+    const selectedCounsellorData = counsellors.find(
+      (item) => item.id === bulkCounsellor
+    );
+
+    if (bulkAction === "counsellor" && !selectedCounsellorData) {
+      setBulkError("Please select a valid counsellor.");
       return;
     }
 
-    toast.success(
-      `${successCount} leads ${
-        bulkAction === "delete"
-          ? "deleted"
-          : "updated"
-      } successfully`
-    );
+    if (bulkAction === "course" && !bulkCourse) {
+      setBulkError("Please select a course.");
+      return;
+    }
 
-    setBulkAction("");
-    setSelectedLeadIds([]);
-    setSelectedLeadRecords({});
+    setBulkLoading(true);
+    setBulkError("");
 
-    setBulkCounsellor("");
-    setBulkCourse("");
+    try {
+      const results = await Promise.allSettled(
+        selectedLeadIds.map(async (id) => {
+          let url = `/api/contact/${id}`;
+          let method = "DELETE";
+          let body;
 
-    fetchLeads();
-  } catch (error) {
-    setBulkError(error.message || "Bulk action failed.");
-  } finally {
-    setBulkLoading(false);
-  }
-};
+          if (bulkAction === "counsellor") {
+            url += "/change-counsellor";
+            method = "POST";
+
+            body = {
+              counsellorId: selectedCounsellorData.id,
+              counsellorName: selectedCounsellorData.name,
+            };
+          }
+
+          if (bulkAction === "course") {
+            url += "/otherCourse";
+            method = "POST";
+
+            body = {
+              otherCourse: bulkCourse,
+            };
+          }
+
+          const response = await fetch(url, {
+            method,
+            ...(body && {
+              headers: {
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify(body),
+            }),
+          });
+
+          const data = await response.json().catch(() => ({}));
+
+          if (!response.ok) {
+            throw new Error(data.message || `Failed to update lead ${id}`);
+          }
+
+          return id;
+        })
+      );
+
+      const failedIds = results
+        .map((result, index) =>
+          result.status === "rejected"
+            ? selectedLeadIds[index]
+            : null
+        )
+        .filter(Boolean);
+
+      const successCount = results.length - failedIds.length;
+
+      if (failedIds.length > 0) {
+        setSelectedLeadIds(failedIds);
+        setSelectedLeadRecords((prev) => {
+          const updated = {};
+          failedIds.forEach((id) => { if (prev[id]) updated[id] = prev[id]; });
+          return updated;
+        });
+
+        setBulkError(
+          `${successCount} leads updated successfully. ${failedIds.length} failed. You can retry the failed leads.`
+        );
+
+        return;
+      }
+
+      toast.success(
+        `${successCount} leads ${
+          bulkAction === "delete"
+            ? "deleted"
+            : "updated"
+        } successfully`
+      );
+
+      setBulkAction("");
+      setSelectedLeadIds([]);
+      setSelectedLeadRecords({});
+
+      setBulkCounsellor("");
+      setBulkCourse("");
+
+      fetchLeads();
+    } catch (error) {
+      setBulkError(error.message || "Bulk action failed.");
+    } finally {
+      setBulkLoading(false);
+    }
+  };
+
   // Reusable Filter Render Logic (used in both desktop bar and mobile bottom sheet)
   const renderFilters = (isMobile = false) => {
-    console.log(session.user.role)
     const controlClasses = isMobile
       ? "h-9 w-full rounded-[4px] border border-[#E3E2E0] bg-white px-2.5 text-sm text-[#37352F] outline-none focus:border-[#2383E2] focus:ring-2 focus:ring-[#2383E2]/30 disabled:bg-[rgba(55,53,47,0.04)] disabled:text-[#9B9A97]"
       : "h-7 rounded-[4px] border border-[#E3E2E0] bg-white px-2 text-sm text-[#37352F] outline-none transition-colors hover:bg-[rgba(55,53,47,0.04)] focus:ring-2 focus:ring-[#2383E2]/40 disabled:bg-[rgba(55,53,47,0.04)] disabled:text-[#9B9A97]";
@@ -873,14 +922,12 @@ const handleBulkAction = async () => {
                       setStatusFilter(status);
                       setTagFilter("All");
                       setIsStatusOpen(false);
-                      }}
+                    }}
                     className={menuItem(statusFilter === status)}
                   >
                     {status}
                   </button>
                 ))}
-
-
               </div>
             )}
           </div>
@@ -937,27 +984,27 @@ const handleBulkAction = async () => {
         </div>
 
         {/* Counsellor */}
-     {session?.user?.role !== "counsellor" && (
-  <div className={wrapperClasses}>
-    <MobileLabel text="Counsellor" />
-    <select
-      value={selectedCounsellor}
-      onChange={(e) => setSelectedCounsellor(e.target.value)}
-      disabled={loading}
-      className={controlClasses}
-    >
-      <option value="">
-        {loading ? "Loading..." : "Select counsellor"}
-      </option>
+        {session?.user?.role !== "counsellor" && (
+          <div className={wrapperClasses}>
+            <MobileLabel text="Counsellor" />
+            <select
+              value={selectedCounsellor}
+              onChange={(e) => setSelectedCounsellor(e.target.value)}
+              disabled={loading}
+              className={controlClasses}
+            >
+              <option value="">
+                {loading ? "Loading..." : "Select counsellor"}
+              </option>
 
-      {counsellors.map((counsellor) => (
-        <option key={counsellor.id} value={counsellor.id}>
-          {counsellor.name}
-        </option>
-      ))}
-    </select>
-  </div>
-)}
+              {counsellors.map((counsellor) => (
+                <option key={counsellor.id} value={counsellor.id}>
+                  {counsellor.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
 
         {/* Profile */}
         <div className={wrapperClasses}>
@@ -1008,19 +1055,15 @@ const handleBulkAction = async () => {
     "inline-flex h-7 w-7 items-center justify-center rounded-[4px] text-[#787774] transition-colors hover:bg-[rgba(55,53,47,0.08)]";
 
   return (
-    <div
-      className="flex min-h-screen flex-col bg-white text-[#37352F]"
-      
-    >
+    <div className="flex min-h-screen flex-col bg-white text-[#37352F]">
       <div className="px-4 py-0 sm:px-8 lg:px-[12px]">
         {/* Title */}
         <div className="flex items-center gap-3">
-        
           <h1 className="text-[24px] font-bold leading-tight tracking-[-0.01em] sm:text-[24px]">
             Leads Management
           </h1>
         </div>
-        <p className=" mt-1 text-xs text-[#787774]">
+        <p className="mt-1 text-xs text-[#787774]">
           Manage and track your platform inquiries.
         </p>
 
@@ -1147,7 +1190,18 @@ const handleBulkAction = async () => {
               <option value={500}>500 per page</option>
             </select>
 
-            {session.user.role === 'admin' && (
+            {session?.user?.role === "admin" && (
+              <button
+                type="button"
+                onClick={() => setIsTargetsOpen(true)}
+                className="inline-flex h-7 items-center gap-1.5 rounded-[4px] px-2 text-sm text-[#787774] transition-colors hover:bg-[rgba(55,53,47,0.08)]"
+              >
+                <Target size={15} />
+                Targets
+              </button>
+            )}
+
+            {session?.user?.role === 'admin' && (
               <button
                 onClick={() => exportToExcel(leads)}
                 className="inline-flex h-7 items-center gap-1.5 rounded-[4px] px-2 text-sm text-[#787774] transition-colors hover:bg-[rgba(55,53,47,0.08)]"
@@ -1174,95 +1228,92 @@ const handleBulkAction = async () => {
             Filters
           </span>
           {renderFilters(false)}
-        
         </div>
-{selectedLeadIds.length > 0 && (
-  <div className="sticky top-2 z-30 mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#E3E2E0] bg-white p-3 shadow-sm">
 
-    <div className="flex items-center gap-2">
-      <span className="flex h-7 min-w-7 items-center justify-center rounded-md bg-[#E3EFFF] px-2 text-sm font-semibold text-[#2383E2]">
-        {selectedLeadIds.length}
-      </span>
+        {selectedLeadIds.length > 0 && (
+          <div className="sticky top-2 z-30 mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#E3E2E0] bg-white p-3 shadow-sm">
+            <div className="flex items-center gap-2">
+              <span className="flex h-7 min-w-7 items-center justify-center rounded-md bg-[#E3EFFF] px-2 text-sm font-semibold text-[#2383E2]">
+                {selectedLeadIds.length}
+              </span>
 
-      <span className="text-sm font-medium text-[#37352F]">
-        Leads selected
-      </span>
+              <span className="text-sm font-medium text-[#37352F]">
+                Leads selected
+              </span>
 
-      <button
-        type="button"
-        onClick={clearSelection}
-        className="ml-1 text-xs text-[#787774] hover:text-red-500"
-      >
-        Clear selection
-      </button>
-    </div>
+              <button
+                type="button"
+                onClick={clearSelection}
+                className="ml-1 text-xs text-[#787774] hover:text-red-500"
+              >
+                Clear selection
+              </button>
+            </div>
 
-    <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setBulkAction("delete")}
+                className="flex h-8 items-center gap-1.5 rounded-md border border-red-200 px-3 text-sm font-medium text-red-600 hover:bg-red-50"
+              >
+                <X size={14} />
+                Delete
+              </button>
 
-      <button
-        type="button"
-        onClick={() => setBulkAction("delete")}
-        className="flex h-8 items-center gap-1.5 rounded-md border border-red-200 px-3 text-sm font-medium text-red-600 hover:bg-red-50"
-      >
-        <X size={14} />
-        Delete
-      </button>
+              <button
+                type="button"
+                onClick={() => setBulkAction("counsellor")}
+                className="flex h-8 items-center gap-1.5 rounded-md border border-[#E3E2E0] px-3 text-sm hover:bg-[#F7F7F5]"
+              >
+                <Users size={14} />
+                Change Counsellor
+              </button>
 
-      <button
-        type="button"
-        onClick={() => setBulkAction("counsellor")}
-        className="flex h-8 items-center gap-1.5 rounded-md border border-[#E3E2E0] px-3 text-sm hover:bg-[#F7F7F5]"
-      >
-        <Users size={14} />
-        Change Counsellor
-      </button>
+              <button
+                type="button"
+                onClick={() => setBulkAction("course")}
+                className="flex h-8 items-center gap-1.5 rounded-md border border-[#E3E2E0] px-3 text-sm hover:bg-[#F7F7F5]"
+              >
+                <BookOpen size={14} />
+                Change Course
+              </button>
 
-      <button
-        type="button"
-        onClick={() => setBulkAction("course")}
-        className="flex h-8 items-center gap-1.5 rounded-md border border-[#E3E2E0] px-3 text-sm hover:bg-[#F7F7F5]"
-      >
-        <BookOpen size={14} />
-        Change Course
-      </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsBulkWhatsAppOpen(true);
+                  setWaError("");
+                  setWaSendResults(null);
+                  if (selectedLeads[0]) setWaPreviewLeadId(String(getLeadId(selectedLeads[0])));
+                }}
+                className="flex h-8 items-center gap-1.5 rounded-md border border-green-200 px-3 text-sm font-medium text-green-700 hover:bg-green-50"
+              >
+                <MessageCircle size={14} />
+                Bulk WhatsApp
+              </button>
+            </div>
+          </div>
+        )}
 
-      <button
-        type="button"
-        onClick={() => {
-          setIsBulkWhatsAppOpen(true);
-          setWaError("");
-          setWaSendResults(null);
-          if (selectedLeads[0]) setWaPreviewLeadId(String(getLeadId(selectedLeads[0])));
-        }}
-        className="flex h-8 items-center gap-1.5 rounded-md border border-green-200 px-3 text-sm font-medium text-green-700 hover:bg-green-50"
-      >
-        <MessageCircle size={14} />
-        Bulk WhatsApp
-      </button>
-
-    </div>
-  </div>
-)}
         {/* Table */}
         <div className="mt-3 overflow-x-auto">
           <div className="min-w-[1820px]">
             <div className={`${GRID} border-y border-[#E9E9E7]`}>
               <div className="flex h-[34px] items-center justify-center border-r border-[#E9E9E7]">
-  <input
-    type="checkbox"
-    checked={
-      leads.length > 0 &&
-      leads.every((lead) =>
-        selectedLeadIds.includes(String(getLeadId(lead)))
-      )
-    }
-    onChange={toggleSelectAll}
-    className="h-4 w-4 cursor-pointer accent-[#2383E2]"
-    aria-label="Select all leads"
-  />
-</div>
+                <input
+                  type="checkbox"
+                  checked={
+                    leads.length > 0 &&
+                    leads.every((lead) =>
+                      selectedLeadIds.includes(String(getLeadId(lead)))
+                    )
+                  }
+                  onChange={toggleSelectAll}
+                  className="h-4 w-4 cursor-pointer accent-[#2383E2]"
+                  aria-label="Select all leads"
+                />
+              </div>
               <HeadCell icon={Type}>Name</HeadCell>
-              
               <HeadCell icon={Phone}>Phone</HeadCell>
               <HeadCell icon={BookOpen}>Course</HeadCell>
               <HeadCell icon={Globe}>Source</HeadCell>
@@ -1302,16 +1353,13 @@ const handleBulkAction = async () => {
             ) : (
               leads.map((lead) => {
                 const leadId = getLeadId(lead);
-               const parsedDate =
-  typeof lead.createdAt === "object" && lead.createdAt !== null
-    ? new Date(lead.createdAt.$date)
-    : new Date(lead.createdAt);
+                const parsedDate =
+                  typeof lead.createdAt === "object" && lead.createdAt !== null
+                    ? new Date(lead.createdAt.$date)
+                    : new Date(lead.createdAt);
 
-const validDate = !Number.isNaN(parsedDate.getTime());
+                const validDate = !Number.isNaN(parsedDate.getTime());
 
-const formattedDate = validDate
-  ? parsedDate.toLocaleDateString("en-GB")
-  : "";
                 const [statusPill, statusDot] = getStatusStyle(lead.status || "New Lead");
                 const lastComment = lead.comments?.length
                   ? lead.comments[lead.comments.length - 1]
@@ -1329,15 +1377,15 @@ const formattedDate = validDate
                     }`}
                   >
                     <Cell>
-  <input
-    type="checkbox"
-    checked={selectedLeadIds.includes(String(leadId))}
-    onChange={() => toggleLeadSelection(lead)}
-    onClick={(e) => e.stopPropagation()}
-    className="h-4 w-4 cursor-pointer accent-[#2383E2]"
-    aria-label={`Select ${lead.name}`}
-  />
-</Cell>
+                      <input
+                        type="checkbox"
+                        checked={selectedLeadIds.includes(String(leadId))}
+                        onChange={() => toggleLeadSelection(lead)}
+                        onClick={(e) => e.stopPropagation()}
+                        className="h-4 w-4 cursor-pointer accent-[#2383E2]"
+                        aria-label={`Select ${lead.name}`}
+                      />
+                    </Cell>
                     <Cell>
                       <span className="truncate font-medium">{lead.name}</span>
                       {lead.from && (
@@ -1359,7 +1407,7 @@ const formattedDate = validDate
 
                     <Cell>
                       {lead.course ? (
-                        <Tagged className={`capitalize`}>
+                        <Tagged className="capitalize">
                           {lead.course}
                         </Tagged>
                       ) : (
@@ -1368,7 +1416,7 @@ const formattedDate = validDate
                     </Cell>
 
                     <Cell>
-                      <Tagged className={''}>{sourceLabel}</Tagged>
+                      <Tagged className="">{sourceLabel}</Tagged>
                     </Cell>
 
                     <Cell>
@@ -1379,7 +1427,8 @@ const formattedDate = validDate
                         <span className="truncate">{lead.status || "New Lead"}</span>
                       </span>
                     </Cell>
- <Cell>
+
+                    <Cell>
                       <span
                         className={`inline-flex max-w-full items-center gap-1.5 truncate rounded-full px-2 py-0.5 text-sm leading-5 ${statusPill}`}
                       >
@@ -1387,6 +1436,7 @@ const formattedDate = validDate
                         <span className="truncate">{lead.tags?.[0] || lead.status}</span>
                       </span>
                     </Cell>
+
                     <Cell>
                       <span
                         className={`truncate ${
@@ -1412,37 +1462,39 @@ const formattedDate = validDate
                       )}
                     </Cell>
 
-                  <Cell>
-  {validDate ? (
-    <span className="truncate text-[#787774]">
-      {parsedDate.toLocaleDateString("en-GB")}{" "}
-      <span className="text-[#9B9A97]">
-        {parsedDate.toLocaleTimeString("en-GB", {
-          hour: "2-digit",
-          minute: "2-digit",
-          hour12: true,
-        })}
-      </span>
-    </span>
-  ) : (
-    <Empty />
-  )}
-</Cell>
-<Cell>
-  {lead.updatedAt ? (
-    <span className="truncate text-[#787774]">
-      {new Date(lead.updatedAt).toLocaleDateString("en-IN")}
-      <span className="ml-1 text-[#9B9A97]">
-        {new Date(lead.updatedAt).toLocaleTimeString("en-IN", {
-          hour: "2-digit",
-          minute: "2-digit",
-        })}
-      </span>
-    </span>
-  ) : (
-    <Empty />
-  )}
-</Cell>
+                    <Cell>
+                      {validDate ? (
+                        <span className="truncate text-[#787774]">
+                          {parsedDate.toLocaleDateString("en-GB")}{" "}
+                          <span className="text-[#9B9A97]">
+                            {parsedDate.toLocaleTimeString("en-GB", {
+                              hour: "2-digit",
+                              minute: "2-digit",
+                              hour12: true,
+                            })}
+                          </span>
+                        </span>
+                      ) : (
+                        <Empty />
+                      )}
+                    </Cell>
+
+                    <Cell>
+                      {lead.updatedAt ? (
+                        <span className="truncate text-[#787774]">
+                          {new Date(lead.updatedAt).toLocaleDateString("en-IN")}
+                          <span className="ml-1 text-[#9B9A97]">
+                            {new Date(lead.updatedAt).toLocaleTimeString("en-IN", {
+                              hour: "2-digit",
+                              minute: "2-digit",
+                            })}
+                          </span>
+                        </span>
+                      ) : (
+                        <Empty />
+                      )}
+                    </Cell>
+
                     <Cell last>
                       {lastComment ? (
                         <span
@@ -1512,6 +1564,20 @@ const formattedDate = validDate
         )}
       </div>
 
+      {/* --- TARGETS SIDEBAR (admin only) --- */}
+    
+        <TargetsSidebar
+          open={isTargetsOpen}
+          onClose={() => setIsTargetsOpen(false)}
+          month={achievementMonth}
+          setMonth={setAchievementMonth}
+          report={achievementReport}
+          loading={achievementLoading}
+          onRefresh={fetchAchievementReport}
+          expandedCounsellor={expandedCounsellor}
+          setExpandedCounsellor={setExpandedCounsellor}
+          formatINR={formatINR}
+        />
       {/* --- SIDEBAR (Lead Details) --- */}
       {selectedLead && (
         <LeadDetails
@@ -1553,396 +1619,391 @@ const formattedDate = validDate
       {followUpOpen && <FolloUpModal selectedLead={selectedLeadId} setFollowUpOpen={setFollowUpOpen} fetchLeads={fetchLeads} />}
       {otherCourse && <OtherCourseModal selectedLead={selectedLeadId} setOtherCourse={setOtherCourse} course={course} />}
       {changeCounsellorModal && <ChangeCounsellor selectedLead={selectedLeadId} counsellor={counsellors} setChangeCounsellorModal={setChangeCounsellorModal} />}
-      
+
+      {/* --- BULK ACTION MODAL --- */}
       {bulkAction && (
-  <div
-    className="fixed inset-0 z-[110] flex items-center justify-center bg-black/50 p-4"
-    onMouseDown={(e) => {
-      if (e.target === e.currentTarget && !bulkLoading) {
-        setBulkAction("");
-        setBulkError("");
-      }
-    }}
-  >
-    <div className="w-full max-w-[440px] rounded-lg bg-white p-6 shadow-xl">
-
-      <div className="mb-5 flex items-center justify-between">
-        <h2 className="text-xl font-semibold text-[#37352F]">
-          {bulkAction === "delete"
-            ? "Delete selected leads"
-            : bulkAction === "counsellor"
-            ? "Change counsellor"
-            : "Change course"}
-        </h2>
-
-        <button
-          type="button"
-          disabled={bulkLoading}
-          onClick={() => {
-            setBulkAction("");
-            setBulkError("");
+        <div
+          className="fixed inset-0 z-[110] flex items-center justify-center bg-black/50 p-4"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget && !bulkLoading) {
+              setBulkAction("");
+              setBulkError("");
+            }
           }}
-          className="rounded p-1 hover:bg-gray-100 disabled:opacity-50"
         >
-          <X size={18} />
-        </button>
-      </div>
+          <div className="w-full max-w-[440px] rounded-lg bg-white p-6 shadow-xl">
+            <div className="mb-5 flex items-center justify-between">
+              <h2 className="text-xl font-semibold text-[#37352F]">
+                {bulkAction === "delete"
+                  ? "Delete selected leads"
+                  : bulkAction === "counsellor"
+                  ? "Change counsellor"
+                  : "Change course"}
+              </h2>
 
-      <p className="mb-4 text-sm text-[#787774]">
-        This action will apply to {selectedLeadIds.length} selected leads.
-      </p>
+              <button
+                type="button"
+                disabled={bulkLoading}
+                onClick={() => {
+                  setBulkAction("");
+                  setBulkError("");
+                }}
+                className="rounded p-1 hover:bg-gray-100 disabled:opacity-50"
+              >
+                <X size={18} />
+              </button>
+            </div>
 
-      {bulkAction === "delete" && (
-        <div className="rounded-md bg-red-50 p-3 text-sm text-red-700">
-          Are you sure you want to permanently delete these leads?
-          This action cannot be undone.
-        </div>
-      )}
+            <p className="mb-4 text-sm text-[#787774]">
+              This action will apply to {selectedLeadIds.length} selected leads.
+            </p>
 
-      {bulkAction === "counsellor" && (
-        <select
-          value={bulkCounsellor}
-          onChange={(e) => setBulkCounsellor(e.target.value)}
-          className="w-full rounded-md border border-[#E3E2E0] bg-white px-3 py-2 text-sm outline-none focus:border-[#2383E2]"
-        >
-          <option value="">Select counsellor</option>
+            {bulkAction === "delete" && (
+              <div className="rounded-md bg-red-50 p-3 text-sm text-red-700">
+                Are you sure you want to permanently delete these leads?
+                This action cannot be undone.
+              </div>
+            )}
 
-          {counsellors.map((item) => (
-            <option key={item.id} value={item.id}>
-              {item.name}
-            </option>
-          ))}
-        </select>
-      )}
+            {bulkAction === "counsellor" && (
+              <select
+                value={bulkCounsellor}
+                onChange={(e) => setBulkCounsellor(e.target.value)}
+                className="w-full rounded-md border border-[#E3E2E0] bg-white px-3 py-2 text-sm outline-none focus:border-[#2383E2]"
+              >
+                <option value="">Select counsellor</option>
 
-      {bulkAction === "course" && (
-        <select
-          value={bulkCourse}
-          onChange={(e) => setBulkCourse(e.target.value)}
-          className="w-full rounded-md border border-[#E3E2E0] bg-white px-3 py-2 text-sm outline-none focus:border-[#2383E2]"
-        >
-          <option value="">Select course</option>
+                {counsellors.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name}
+                  </option>
+                ))}
+              </select>
+            )}
 
-          {course.map((item) => (
-            <option key={item._id} value={item.name}>
-              {item.name}
-            </option>
-          ))}
-        </select>
-      )}
+            {bulkAction === "course" && (
+              <select
+                value={bulkCourse}
+                onChange={(e) => setBulkCourse(e.target.value)}
+                className="w-full rounded-md border border-[#E3E2E0] bg-white px-3 py-2 text-sm outline-none focus:border-[#2383E2]"
+              >
+                <option value="">Select course</option>
 
-      {bulkError && (
-        <div className="mt-4 rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">
-          {bulkError}
-        </div>
-      )}
+                {course.map((item) => (
+                  <option key={item._id} value={item.name}>
+                    {item.name}
+                  </option>
+                ))}
+              </select>
+            )}
 
-      <div className="mt-6 flex justify-end gap-2">
-        <button
-          type="button"
-          disabled={bulkLoading}
-          onClick={() => {
-            setBulkAction("");
-            setBulkError("");
-          }}
-          className="rounded-md border border-[#E3E2E0] px-4 py-2 text-sm hover:bg-gray-50"
-        >
-          Cancel
-        </button>
+            {bulkError && (
+              <div className="mt-4 rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">
+                {bulkError}
+              </div>
+            )}
 
-        <button
-          type="button"
-          disabled={
-            bulkLoading ||
-            (bulkAction === "counsellor" && !bulkCounsellor) ||
-            (bulkAction === "course" && !bulkCourse)
-          }
-          onClick={handleBulkAction}
-          className={`flex items-center gap-2 rounded-md px-4 py-2 text-sm font-medium text-white disabled:opacity-50 ${
-            bulkAction === "delete"
-              ? "bg-red-600 hover:bg-red-700"
-              : "bg-[#2383E2] hover:bg-[#0077D4]"
-          }`}
-        >
-          {bulkLoading && (
-            <Loader2 size={15} className="animate-spin" />
-          )}
+            <div className="mt-6 flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={bulkLoading}
+                onClick={() => {
+                  setBulkAction("");
+                  setBulkError("");
+                }}
+                className="rounded-md border border-[#E3E2E0] px-4 py-2 text-sm hover:bg-gray-50"
+              >
+                Cancel
+              </button>
 
-          {bulkLoading
-            ? "Processing..."
-            : bulkAction === "delete"
-            ? "Delete Leads"
-            : "Apply Changes"}
-        </button>
-      </div>
-    </div>
-  </div>
-)}
-   {/*
-  Drop-in replacement for your {isBulkWhatsAppOpen && (...)} block.
-  Same state, handlers and helpers as before. Only the UI changed.
-  Extra icons used: import { X, Loader2, Megaphone, Users, Check, AlertCircle, ChevronLeft, Video, Phone } from "lucide-react";
-  (Megaphone, Users, Check, AlertCircle, ChevronLeft, Video, Phone are new; remove any you don't want.)
-  Notion palette: text #37352F · muted #787774 · hover #F7F6F3 · border rgba(55,53,47,.09)
-*/}
-{isBulkWhatsAppOpen && (
-  <div className="fixed inset-0 z-[130] flex items-end justify-center bg-[#37352F]/40 sm:items-center sm:p-4">
-    <div className="flex max-h-[94vh] w-full max-w-[980px] flex-col overflow-hidden rounded-t-2xl bg-white text-[#37352F] shadow-[0_0_0_1px_rgba(55,53,47,.09),0_16px_48px_rgba(15,15,15,.2)] sm:rounded-xl">
-      {/* ---------- Header ---------- */}
-      <div className="flex items-start justify-between gap-4 border-b border-[rgba(55,53,47,.09)] px-5 py-4 sm:px-6">
-        <div className="flex min-w-0 items-start gap-3">
-          <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-[#F7F6F3]">
-            <Megaphone size={16} />
-          </span>
-          <div className="min-w-0">
-            <h2 className="text-[17px] font-semibold leading-6">Bulk WhatsApp broadcast</h2>
-            <p className="text-[13px] text-[#787774]">Send an approved template, personalised for each lead.</p>
+              <button
+                type="button"
+                disabled={
+                  bulkLoading ||
+                  (bulkAction === "counsellor" && !bulkCounsellor) ||
+                  (bulkAction === "course" && !bulkCourse)
+                }
+                onClick={handleBulkAction}
+                className={`flex items-center gap-2 rounded-md px-4 py-2 text-sm font-medium text-white disabled:opacity-50 ${
+                  bulkAction === "delete"
+                    ? "bg-red-600 hover:bg-red-700"
+                    : "bg-[#2383E2] hover:bg-[#0077D4]"
+                }`}
+              >
+                {bulkLoading && (
+                  <Loader2 size={15} className="animate-spin" />
+                )}
+
+                {bulkLoading
+                  ? "Processing..."
+                  : bulkAction === "delete"
+                  ? "Delete Leads"
+                  : "Apply Changes"}
+              </button>
+            </div>
           </div>
         </div>
-        <button type="button" disabled={waSending} onClick={() => setIsBulkWhatsAppOpen(false)} aria-label="Close" className="rounded p-1.5 text-[#787774] hover:bg-[#F7F6F3] disabled:opacity-40">
-          <X size={18} />
-        </button>
-      </div>
+      )}
 
-      {/* ---------- Body ---------- */}
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="grid lg:grid-cols-[minmax(0,1fr)_360px]">
-          {/* ===== Left: setup ===== */}
-          <div className="space-y-7 px-5 py-6 sm:px-6">
-            {/* Properties */}
-            <section>
-              <h3 className="mb-2 text-xs font-medium text-[#787774]">Setup</h3>
-              <div className="divide-y divide-[rgba(55,53,47,.09)] rounded-lg border border-[rgba(55,53,47,.09)]">
-                <div className="grid items-center gap-1 px-3 py-2.5 sm:grid-cols-[130px_1fr] sm:gap-3">
-                  <span className="flex items-center gap-2 text-[13px] text-[#787774]"><Users size={14} /> Recipients</span>
-                  <span className="text-sm">
-                    <span className="rounded bg-[#F7F6F3] px-2 py-0.5 font-medium">{selectedLeads.length} leads</span>
-                    <span className="ml-2 text-xs text-[#787774]">each gets their own message</span>
-                  </span>
+      {/* --- BULK WHATSAPP MODAL --- */}
+      {isBulkWhatsAppOpen && (
+        <div className="fixed inset-0 z-[130] flex items-end justify-center bg-[#37352F]/40 sm:items-center sm:p-4">
+          <div className="flex max-h-[94vh] w-full max-w-[980px] flex-col overflow-hidden rounded-t-2xl bg-white text-[#37352F] shadow-[0_0_0_1px_rgba(55,53,47,.09),0_16px_48px_rgba(15,15,15,.2)] sm:rounded-xl">
+            {/* ---------- Header ---------- */}
+            <div className="flex items-start justify-between gap-4 border-b border-[rgba(55,53,47,.09)] px-5 py-4 sm:px-6">
+              <div className="flex min-w-0 items-start gap-3">
+                <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-[#F7F6F3]">
+                  <Megaphone size={16} />
+                </span>
+                <div className="min-w-0">
+                  <h2 className="text-[17px] font-semibold leading-6">Bulk WhatsApp broadcast</h2>
+                  <p className="text-[13px] text-[#787774]">Send an approved template, personalised for each lead.</p>
+                </div>
+              </div>
+              <button type="button" disabled={waSending} onClick={() => setIsBulkWhatsAppOpen(false)} aria-label="Close" className="rounded p-1.5 text-[#787774] hover:bg-[#F7F6F3] disabled:opacity-40">
+                <X size={18} />
+              </button>
+            </div>
+
+            {/* ---------- Body ---------- */}
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              <div className="grid lg:grid-cols-[minmax(0,1fr)_360px]">
+                {/* ===== Left: setup ===== */}
+                <div className="space-y-7 px-5 py-6 sm:px-6">
+                  {/* Properties */}
+                  <section>
+                    <h3 className="mb-2 text-xs font-medium text-[#787774]">Setup</h3>
+                    <div className="divide-y divide-[rgba(55,53,47,.09)] rounded-lg border border-[rgba(55,53,47,.09)]">
+                      <div className="grid items-center gap-1 px-3 py-2.5 sm:grid-cols-[130px_1fr] sm:gap-3">
+                        <span className="flex items-center gap-2 text-[13px] text-[#787774]"><Users size={14} /> Recipients</span>
+                        <span className="text-sm">
+                          <span className="rounded bg-[#F7F6F3] px-2 py-0.5 font-medium">{selectedLeads.length} leads</span>
+                          <span className="ml-2 text-xs text-[#787774]">each gets their own message</span>
+                        </span>
+                      </div>
+
+                      <label className="grid items-center gap-1 px-3 py-2.5 sm:grid-cols-[130px_1fr] sm:gap-3">
+                        <span className="text-[13px] text-[#787774]">Campaign name</span>
+                        <input
+                          value={waCampaignName}
+                          onChange={(e) => setWaCampaignName(e.target.value)}
+                          placeholder="e.g. November course follow-up"
+                          className="w-full rounded bg-transparent px-2 py-1 text-sm outline-none placeholder:text-[#B4B2AD] hover:bg-[#F7F6F3] focus:bg-white focus:ring-2 focus:ring-[#2383E2]/40"
+                        />
+                      </label>
+
+                      <label className="grid items-center gap-1 px-3 py-2.5 sm:grid-cols-[130px_1fr] sm:gap-3">
+                        <span className="text-[13px] text-[#787774]">Template</span>
+                        <select
+                          value={waTemplateId}
+                          onChange={(e) => handleWaTemplateChange(e.target.value)}
+                          className="w-full rounded bg-transparent px-2 py-1.5 text-sm outline-none hover:bg-[#F7F6F3] focus:bg-white focus:ring-2 focus:ring-[#2383E2]/40"
+                        >
+                          <option value="">Choose an approved template</option>
+                          {waTemplates.map((template) => (
+                            <option key={template.id} value={template.id}>
+                              {template.name} ({template.category || "UTILITY"})
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    </div>
+                    {!waTemplates.length && (
+                      <p className="mt-2 flex items-start gap-1.5 text-xs text-[#E03E3E]">
+                        <AlertCircle size={13} className="mt-0.5 shrink-0" />
+                        No approved templates found in localStorage key: {WHATSAPP_TEMPLATE_STORAGE_KEY}
+                      </p>
+                    )}
+                  </section>
+
+                  {/* Variables */}
+                  {selectedTemplate && (
+                    <section>
+                      <h3 className="mb-2 text-xs font-medium text-[#787774]">Variables</h3>
+                      {getTemplateVariables(selectedTemplate).length === 0 ? (
+                        <div className="rounded-lg bg-[#F7F6F3] px-3 py-3 text-[13px] text-[#787774]">
+                          This template has no body variables. Nothing to map.
+                        </div>
+                      ) : (
+                        <div className="space-y-2">
+                          {getTemplateVariables(selectedTemplate).map((number) => {
+                            const mapping = waVariableMappings[number] || { type: "field", value: "name" };
+                            const seg = (active) =>
+                              `rounded px-2.5 py-1 text-xs transition ${active ? "bg-white font-medium shadow-sm" : "text-[#787774] hover:text-[#37352F]"}`;
+                            return (
+                              <div key={number} className="rounded-lg border border-[rgba(55,53,47,.09)] p-3">
+                                <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+                                  <code className="rounded bg-[#F7F6F3] px-1.5 py-0.5 text-[13px] text-[#EB5757]">{`{{${number}}}`}</code>
+                                  <div className="flex rounded-md bg-[#F1F0EE] p-0.5">
+                                    <button type="button" onClick={() => setWaVariableMappings((prev) => ({ ...prev, [number]: { type: "field", value: "name" } }))} className={seg(mapping.type === "field")}>Lead field</button>
+                                    <button type="button" onClick={() => setWaVariableMappings((prev) => ({ ...prev, [number]: { type: "fixed", value: "" } }))} className={seg(mapping.type === "fixed")}>Fixed value</button>
+                                  </div>
+                                </div>
+                                {mapping.type === "field" ? (
+                                  <select
+                                    value={mapping.value}
+                                    onChange={(e) => setWaVariableMappings((prev) => ({ ...prev, [number]: { type: "field", value: e.target.value } }))}
+                                    className="w-full rounded-md border border-[rgba(55,53,47,.16)] bg-white px-2.5 py-2 text-sm outline-none focus:ring-2 focus:ring-[#2383E2]/40"
+                                  >
+                                    <option value="name">Lead Name</option><option value="course">Course</option><option value="phone">Phone</option><option value="status">Status</option><option value="source">Source</option><option value="email">Email</option><option value="counsellor">Counsellor</option><option value="tag">Tag</option>
+                                  </select>
+                                ) : (
+                                  <input
+                                    value={mapping.value}
+                                    onChange={(e) => setWaVariableMappings((prev) => ({ ...prev, [number]: { type: "fixed", value: e.target.value } }))}
+                                    placeholder="Enter a fixed value"
+                                    className="w-full rounded-md border border-[rgba(55,53,47,.16)] bg-white px-2.5 py-2 text-sm outline-none placeholder:text-[#B4B2AD] focus:ring-2 focus:ring-[#2383E2]/40"
+                                  />
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </section>
+                  )}
+
+                  {/* Error */}
+                  {waError && (
+                    <div className="flex items-start gap-2 rounded-lg bg-[#FDEBEC] px-3 py-2.5 text-[13px] text-[#9F2F2D]">
+                      <AlertCircle size={15} className="mt-0.5 shrink-0" />
+                      {waError}
+                    </div>
+                  )}
+
+                  {/* Results */}
+                  {waSendResults && (
+                    <section>
+                      <div className="mb-2 flex items-center justify-between">
+                        <h3 className="text-xs font-medium text-[#787774]">Results</h3>
+                        <div className="flex gap-2 text-xs">
+                          <span className="rounded bg-[#EDF3EC] px-2 py-0.5 text-[#1C3829]">{waSendResults.successCount} accepted</span>
+                          <span className="rounded bg-[#FDEBEC] px-2 py-0.5 text-[#5D1715]">{waSendResults.failedCount} failed</span>
+                        </div>
+                      </div>
+                      <div className="max-h-44 divide-y divide-[rgba(55,53,47,.09)] overflow-y-auto rounded-lg border border-[rgba(55,53,47,.09)]">
+                        {waSendResults.results?.map((item, index) => (
+                          <div key={`${item.mobile}-${index}`} className="flex items-center justify-between gap-3 px-3 py-2 text-[13px]">
+                            <span className="min-w-0 truncate">
+                              {item.name} <span className="text-[#787774]">{item.mobile}</span>
+                            </span>
+                            <span className={`flex shrink-0 items-center gap-1 text-xs ${item.success ? "text-[#448361]" : "text-[#E03E3E]"}`}>
+                              {item.success && <Check size={12} />}
+                              {item.success ? "Accepted" : item.message}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </section>
+                  )}
                 </div>
 
-                <label className="grid items-center gap-1 px-3 py-2.5 sm:grid-cols-[130px_1fr] sm:gap-3">
-                  <span className="text-[13px] text-[#787774]">Campaign name</span>
-                  <input
-                    value={waCampaignName}
-                    onChange={(e) => setWaCampaignName(e.target.value)}
-                    placeholder="e.g. November course follow-up"
-                    className="w-full rounded bg-transparent px-2 py-1 text-sm outline-none placeholder:text-[#B4B2AD] hover:bg-[#F7F6F3] focus:bg-white focus:ring-2 focus:ring-[#2383E2]/40"
-                  />
-                </label>
+                {/* ===== Right: mobile preview ===== */}
+                <aside className="border-t border-[rgba(55,53,47,.09)] bg-[#F7F6F3] px-5 py-6 lg:border-l lg:border-t-0">
+                  <div className="lg:sticky lg:top-6">
+                    <div className="mb-3 flex items-center justify-between gap-2">
+                      <h3 className="text-xs font-medium text-[#787774]">Preview</h3>
+                    </div>
 
-                <label className="grid items-center gap-1 px-3 py-2.5 sm:grid-cols-[130px_1fr] sm:gap-3">
-                  <span className="text-[13px] text-[#787774]">Template</span>
-                  <select
-                    value={waTemplateId}
-                    onChange={(e) => handleWaTemplateChange(e.target.value)}
-                    className="w-full rounded bg-transparent px-2 py-1.5 text-sm outline-none hover:bg-[#F7F6F3] focus:bg-white focus:ring-2 focus:ring-[#2383E2]/40"
-                  >
-                    <option value="">Choose an approved template</option>
-                    {waTemplates.map((template) => (
-                      <option key={template.id} value={template.id}>
-                        {template.name} ({template.category || "UTILITY"})
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-              {!waTemplates.length && (
-                <p className="mt-2 flex items-start gap-1.5 text-xs text-[#E03E3E]">
-                  <AlertCircle size={13} className="mt-0.5 shrink-0" />
-                  No approved templates found in localStorage key: {WHATSAPP_TEMPLATE_STORAGE_KEY}
-                </p>
-              )}
-            </section>
-
-            {/* Variables */}
-            {selectedTemplate && (
-              <section>
-                <h3 className="mb-2 text-xs font-medium text-[#787774]">Variables</h3>
-                {getTemplateVariables(selectedTemplate).length === 0 ? (
-                  <div className="rounded-lg bg-[#F7F6F3] px-3 py-3 text-[13px] text-[#787774]">
-                    This template has no body variables. Nothing to map.
-                  </div>
-                ) : (
-                  <div className="space-y-2">
-                    {getTemplateVariables(selectedTemplate).map((number) => {
-                      const mapping = waVariableMappings[number] || { type: "field", value: "name" };
-                      const seg = (active) =>
-                        `rounded px-2.5 py-1 text-xs transition ${active ? "bg-white font-medium shadow-sm" : "text-[#787774] hover:text-[#37352F]"}`;
-                      return (
-                        <div key={number} className="rounded-lg border border-[rgba(55,53,47,.09)] p-3">
-                          <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-                            <code className="rounded bg-[#F7F6F3] px-1.5 py-0.5 text-[13px] text-[#EB5757]">{`{{${number}}}`}</code>
-                            <div className="flex rounded-md bg-[#F1F0EE] p-0.5">
-                              <button type="button" onClick={() => setWaVariableMappings((prev) => ({ ...prev, [number]: { type: "field", value: "name" } }))} className={seg(mapping.type === "field")}>Lead field</button>
-                              <button type="button" onClick={() => setWaVariableMappings((prev) => ({ ...prev, [number]: { type: "fixed", value: "" } }))} className={seg(mapping.type === "fixed")}>Fixed value</button>
-                            </div>
+                    {/* Phone frame */}
+                    <div className="mx-auto w-full max-w-[280px] rounded-[34px] bg-[#1F1F1F] p-2 shadow-[0_12px_32px_rgba(15,15,15,.18)]">
+                      <div className="flex h-[510px] flex-col overflow-hidden rounded-[27px] bg-[#EFEAE2]">
+                        {/* status + chat header */}
+                        <div className="bg-[#F0F2F5]">
+                          <div className="flex items-center justify-between px-5 pt-2.5 text-[10px] font-semibold">
+                            <span>9:41</span>
+                            <span className="h-4 w-16 rounded-full bg-[#1F1F1F]" aria-hidden="true" />
+                            <span>100%</span>
                           </div>
-                          {mapping.type === "field" ? (
-                            <select
-                              value={mapping.value}
-                              onChange={(e) => setWaVariableMappings((prev) => ({ ...prev, [number]: { type: "field", value: e.target.value } }))}
-                              className="w-full rounded-md border border-[rgba(55,53,47,.16)] bg-white px-2.5 py-2 text-sm outline-none focus:ring-2 focus:ring-[#2383E2]/40"
-                            >
-                              <option value="name">Lead Name</option><option value="course">Course</option><option value="phone">Phone</option><option value="status">Status</option><option value="source">Source</option><option value="email">Email</option><option value="counsellor">Counsellor</option><option value="tag">Tag</option>
-                            </select>
+                          <div className="flex items-center gap-2 px-2.5 pb-2.5 pt-2">
+                            <ChevronLeft size={18} className="text-[#54656F]" />
+                            <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[#DFE5E7] text-[11px] font-semibold text-[#54656F]">
+                              {(() => {
+                                const l = selectedLeads.find((x) => String(getLeadId(x)) === waPreviewLeadId) || selectedLeads[0];
+                                return String(l?.name || l?.phone || "?").trim().charAt(0).toUpperCase();
+                              })()}
+                            </span>
+                            <div className="min-w-0 flex-1 leading-tight">
+                              <p className="truncate text-xs font-semibold">
+                                {(selectedLeads.find((x) => String(getLeadId(x)) === waPreviewLeadId) || selectedLeads[0])?.name || "Lead"}
+                              </p>
+                              <p className="text-[10px] text-[#667781]">online</p>
+                            </div>
+                            <Video size={15} className="text-[#54656F]" />
+                            <Phone size={14} className="text-[#54656F]" />
+                          </div>
+                        </div>
+
+                        {/* messages */}
+                        <div className="flex-1 overflow-y-auto px-3 py-3">
+                          {selectedTemplate ? (
+                            (() => {
+                              const previewLead = selectedLeads.find((lead) => String(getLeadId(lead)) === waPreviewLeadId) || selectedLeads[0];
+                              const header = selectedTemplate.components?.find((c) => String(c.type).toUpperCase() === "HEADER");
+                              const footer = selectedTemplate.components?.find((c) => String(c.type).toUpperCase() === "FOOTER");
+                              const buttons = selectedTemplate.components?.find((c) => String(c.type).toUpperCase() === "BUTTONS");
+                              return (
+                                <div className="max-w-[92%]">
+                                  <div className="rounded-lg rounded-tl-none bg-white px-2.5 py-2 text-[12.5px] leading-[1.45] shadow-[0_1px_0.5px_rgba(11,20,26,.13)]">
+                                    {header?.format && String(header.format).toUpperCase() === "TEXT" && (
+                                      <p className="mb-1 font-semibold">{header.text}</p>
+                                    )}
+                                    <p className="whitespace-pre-wrap text-[#111B21]">{getRenderedPreview(previewLead)}</p>
+                                    {footer?.text && <p className="mt-1.5 text-[11px] text-[#667781]">{footer.text}</p>}
+                                    <p className="mt-1 text-right text-[10px] text-[#667781]">9:41</p>
+                                  </div>
+                                  {buttons?.buttons?.map((button, i) => (
+                                    <div key={i} className="mt-1 rounded-lg bg-white py-2 text-center text-[12px] font-medium text-[#027EB5] shadow-[0_1px_0.5px_rgba(11,20,26,.13)]">
+                                      {button.text}
+                                    </div>
+                                  ))}
+                                </div>
+                              );
+                            })()
                           ) : (
-                            <input
-                              value={mapping.value}
-                              onChange={(e) => setWaVariableMappings((prev) => ({ ...prev, [number]: { type: "fixed", value: e.target.value } }))}
-                              placeholder="Enter a fixed value"
-                              className="w-full rounded-md border border-[rgba(55,53,47,.16)] bg-white px-2.5 py-2 text-sm outline-none placeholder:text-[#B4B2AD] focus:ring-2 focus:ring-[#2383E2]/40"
-                            />
+                            <div className="flex h-full items-center justify-center px-6 text-center text-xs text-[#667781]">
+                              Choose a template to see how it looks on your lead's phone.
+                            </div>
                           )}
                         </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </section>
-            )}
 
-            {/* Error */}
-            {waError && (
-              <div className="flex items-start gap-2 rounded-lg bg-[#FDEBEC] px-3 py-2.5 text-[13px] text-[#9F2F2D]">
-                <AlertCircle size={15} className="mt-0.5 shrink-0" />
-                {waError}
-              </div>
-            )}
-
-            {/* Results */}
-            {waSendResults && (
-              <section>
-                <div className="mb-2 flex items-center justify-between">
-                  <h3 className="text-xs font-medium text-[#787774]">Results</h3>
-                  <div className="flex gap-2 text-xs">
-                    <span className="rounded bg-[#EDF3EC] px-2 py-0.5 text-[#1C3829]">{waSendResults.successCount} accepted</span>
-                    <span className="rounded bg-[#FDEBEC] px-2 py-0.5 text-[#5D1715]">{waSendResults.failedCount} failed</span>
-                  </div>
-                </div>
-                <div className="max-h-44 divide-y divide-[rgba(55,53,47,.09)] overflow-y-auto rounded-lg border border-[rgba(55,53,47,.09)]">
-                  {waSendResults.results?.map((item, index) => (
-                    <div key={`${item.mobile}-${index}`} className="flex items-center justify-between gap-3 px-3 py-2 text-[13px]">
-                      <span className="min-w-0 truncate">
-                        {item.name} <span className="text-[#787774]">{item.mobile}</span>
-                      </span>
-                      <span className={`flex shrink-0 items-center gap-1 text-xs ${item.success ? "text-[#448361]" : "text-[#E03E3E]"}`}>
-                        {item.success && <Check size={12} />}
-                        {item.success ? "Accepted" : item.message}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </section>
-            )}
-          </div>
-
-          {/* ===== Right: mobile preview ===== */}
-          <aside className="border-t border-[rgba(55,53,47,.09)] bg-[#F7F6F3] px-5 py-6 lg:border-l lg:border-t-0">
-            <div className="lg:sticky lg:top-6">
-              <div className="mb-3 flex items-center justify-between gap-2">
-                <h3 className="text-xs font-medium text-[#787774]">Preview</h3>
-              </div>
-
-              {/* Phone frame */}
-              <div className="mx-auto w-full max-w-[280px] rounded-[34px] bg-[#1F1F1F] p-2 shadow-[0_12px_32px_rgba(15,15,15,.18)]">
-                <div className="flex h-[510px] flex-col overflow-hidden rounded-[27px] bg-[#EFEAE2]">
-                  {/* status + chat header */}
-                  <div className="bg-[#F0F2F5]">
-                    <div className="flex items-center justify-between px-5 pt-2.5 text-[10px] font-semibold">
-                      <span>9:41</span>
-                      <span className="h-4 w-16 rounded-full bg-[#1F1F1F]" aria-hidden="true" />
-                      <span>100%</span>
-                    </div>
-                    <div className="flex items-center gap-2 px-2.5 pb-2.5 pt-2">
-                      <ChevronLeft size={18} className="text-[#54656F]" />
-                      <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[#DFE5E7] text-[11px] font-semibold text-[#54656F]">
-                        {(() => {
-                          const l = selectedLeads.find((x) => String(getLeadId(x)) === waPreviewLeadId) || selectedLeads[0];
-                          return String(l?.name || l?.phone || "?").trim().charAt(0).toUpperCase();
-                        })()}
-                      </span>
-                      <div className="min-w-0 flex-1 leading-tight">
-                        <p className="truncate text-xs font-semibold">
-                          {(selectedLeads.find((x) => String(getLeadId(x)) === waPreviewLeadId) || selectedLeads[0])?.name || "Lead"}
-                        </p>
-                        <p className="text-[10px] text-[#667781]">online</p>
-                      </div>
-                      <Video size={15} className="text-[#54656F]" />
-                      <Phone size={14} className="text-[#54656F]" />
-                    </div>
-                  </div>
-
-                  {/* messages */}
-                  <div className="flex-1 overflow-y-auto px-3 py-3">
-                    {selectedTemplate ? (
-                      (() => {
-                        const previewLead = selectedLeads.find((lead) => String(getLeadId(lead)) === waPreviewLeadId) || selectedLeads[0];
-                        const header = selectedTemplate.components?.find((c) => String(c.type).toUpperCase() === "HEADER");
-                        const footer = selectedTemplate.components?.find((c) => String(c.type).toUpperCase() === "FOOTER");
-                        const buttons = selectedTemplate.components?.find((c) => String(c.type).toUpperCase() === "BUTTONS");
-                        return (
-                          <div className="max-w-[92%]">
-                            <div className="rounded-lg rounded-tl-none bg-white px-2.5 py-2 text-[12.5px] leading-[1.45] shadow-[0_1px_0.5px_rgba(11,20,26,.13)]">
-                              {header?.format && String(header.format).toUpperCase() === "TEXT" && (
-                                <p className="mb-1 font-semibold">{header.text}</p>
-                              )}
-                              <p className="whitespace-pre-wrap text-[#111B21]">{getRenderedPreview(previewLead)}</p>
-                              {footer?.text && <p className="mt-1.5 text-[11px] text-[#667781]">{footer.text}</p>}
-                              <p className="mt-1 text-right text-[10px] text-[#667781]">9:41</p>
-                            </div>
-                            {buttons?.buttons?.map((button, i) => (
-                              <div key={i} className="mt-1 rounded-lg bg-white py-2 text-center text-[12px] font-medium text-[#027EB5] shadow-[0_1px_0.5px_rgba(11,20,26,.13)]">
-                                {button.text}
-                              </div>
-                            ))}
+                        {/* fake input bar */}
+                        <div className="flex items-center gap-2 bg-[#F0F2F5] px-3 py-2">
+                          <div className="h-7 flex-1 rounded-full bg-white" />
+                          <div className="flex h-7 w-7 items-center justify-center rounded-full bg-[#00A884]">
+                            <SendIcon className="h-3 w-3 text-white" />
                           </div>
-                        );
-                      })()
-                    ) : (
-                      <div className="flex h-full items-center justify-center px-6 text-center text-xs text-[#667781]">
-                        Choose a template to see how it looks on your lead's phone.
+                        </div>
                       </div>
-                    )}
-                  </div>
-
-                  {/* fake input bar */}
-                  <div className="flex items-center gap-2 bg-[#F0F2F5] px-3 py-2">
-                    <div className="h-7 flex-1 rounded-full bg-white" />
-                    <div className="h-7 w-7 rounded-full flex items-center justify-center bg-[#00A884]" >
-                      <SendIcon className="h-3 w-3 text-white" />
                     </div>
                   </div>
-                </div>
+                </aside>
               </div>
             </div>
-          </aside>
-        </div>
-      </div>
 
-      {/* ---------- Footer ---------- */}
-      <div className="flex items-center justify-between gap-3 border-t border-[rgba(55,53,47,.09)] bg-white px-5 py-3 sm:px-6">
-        <p className="hidden text-xs text-[#787774] sm:block">
-          {selectedLeads.length} {selectedLeads.length === 1 ? "lead" : "leads"} selected
-        </p>
-        <div className="flex w-full justify-end gap-2 sm:w-auto">
-          <button type="button" disabled={waSending} onClick={() => setIsBulkWhatsAppOpen(false)} className="rounded-md px-3.5 py-2 text-sm text-[#37352F] hover:bg-[#F7F6F3] disabled:opacity-40">
-            Cancel
-          </button>
-          <button
-            type="button"
-            disabled={waSending || !selectedTemplate || !selectedLeads.length}
-            onClick={sendBulkWhatsApp}
-            className="flex flex-1 items-center justify-center gap-2 rounded-md bg-[#37352F] px-4 py-2 text-sm font-medium text-white transition hover:bg-black disabled:cursor-not-allowed disabled:opacity-40 sm:flex-none"
-          >
-            {waSending && <Loader2 size={15} className="animate-spin" />}
-            {waSending ? "Sending..." : `Send to ${selectedLeads.length} leads`}
-          </button>
+            {/* ---------- Footer ---------- */}
+            <div className="flex items-center justify-between gap-3 border-t border-[rgba(55,53,47,.09)] bg-white px-5 py-3 sm:px-6">
+              <p className="hidden text-xs text-[#787774] sm:block">
+                {selectedLeads.length} {selectedLeads.length === 1 ? "lead" : "leads"} selected
+              </p>
+              <div className="flex w-full justify-end gap-2 sm:w-auto">
+                <button type="button" disabled={waSending} onClick={() => setIsBulkWhatsAppOpen(false)} className="rounded-md px-3.5 py-2 text-sm text-[#37352F] hover:bg-[#F7F6F3] disabled:opacity-40">
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={waSending || !selectedTemplate || !selectedLeads.length}
+                  onClick={sendBulkWhatsApp}
+                  className="flex flex-1 items-center justify-center gap-2 rounded-md bg-[#37352F] px-4 py-2 text-sm font-medium text-white transition hover:bg-black disabled:cursor-not-allowed disabled:opacity-40 sm:flex-none"
+                >
+                  {waSending && <Loader2 size={15} className="animate-spin" />}
+                  {waSending ? "Sending..." : `Send to ${selectedLeads.length} leads`}
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
-      </div>
-    </div>
-  </div>
-)}
+      )}
 
       <MobileFilter
         isMobileFiltersOpen={isMobileFiltersOpen}
