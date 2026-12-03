@@ -465,9 +465,83 @@ export default function BatchManager({ session }) {
         typeFilter === "all" ||
         normalizeBatchType(batch.batchType) === typeFilter;
 
-      return matchesSearch && matchesStatus && matchesType;
+      // This completion filter applies ONLY to trainer accounts.
+      // A batch stays visible while at least one of this trainer's assigned
+      // tools is not completed. Other roles continue seeing every batch.
+      let hasIncompleteAssignedTools = true;
+
+      if (isTrainer) {
+        const assignedToolIds = [
+          ...new Set(
+            (batch.toolTrainerAssignments || [])
+              .filter(
+                (assignment) =>
+                  String(assignment?.trainerId) === trainerId &&
+                  assignment?.toolId
+              )
+              .map((assignment) => String(assignment.toolId))
+          ),
+        ];
+
+        // No tool assignment means this batch should not appear for this trainer.
+        if (assignedToolIds.length === 0) {
+          hasIncompleteAssignedTools = false;
+        } else {
+          const assignedTools = assignedToolIds
+            .map((toolId) =>
+              tools.find((tool) => String(tool._id) === toolId)
+            )
+            .filter(Boolean);
+
+          // Do not hide a batch while tool metadata is still unavailable.
+          // This avoids incorrectly treating an incomplete lookup as completion.
+          if (assignedTools.length !== assignedToolIds.length) {
+            hasIncompleteAssignedTools = true;
+          } else {
+            const trainerBatch = {
+              ...batch,
+              latestOngoingSession:
+                batch.latestOngoingSession &&
+                assignedToolIds.includes(String(batch.latestOngoingSession.toolId))
+                  ? batch.latestOngoingSession
+                  : null,
+              latestUpcomingSession:
+                batch.latestUpcomingSession &&
+                assignedToolIds.includes(String(batch.latestUpcomingSession.toolId))
+                  ? batch.latestUpcomingSession
+                  : null,
+              latestCompletedSession:
+                batch.latestCompletedSession &&
+                assignedToolIds.includes(String(batch.latestCompletedSession.toolId))
+                  ? batch.latestCompletedSession
+                  : null,
+            };
+
+            const assignedToolStates = getToolStates(trainerBatch, assignedTools);
+            hasIncompleteAssignedTools =
+              assignedToolStates.length !== assignedToolIds.length ||
+              assignedToolStates.some((item) => item.state !== "completed");
+          }
+        }
+      }
+
+      return (
+        matchesSearch &&
+        matchesStatus &&
+        matchesType &&
+        hasIncompleteAssignedTools
+      );
     });
-  }, [batches, courses, search, statusFilter, typeFilter]);
+  }, [
+    batches,
+    courses,
+    tools,
+    search,
+    statusFilter,
+    typeFilter,
+    isTrainer,
+    trainerId,
+  ]);
 
   const getCourse = (id) =>
     courses.find((course) => String(course._id) === String(id));

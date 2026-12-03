@@ -1,4 +1,3 @@
-
 import { NextResponse } from "next/server";
 import { ObjectId } from "mongodb";
 import { getServerSession } from "next-auth";
@@ -126,7 +125,10 @@ export async function GET() {
   try {
     const session = await getServerSession(authOptions);
 
-    if (!session?.user || session.user.role !== "trainer" && session?.user.role!=='trainerManager') {
+    if (
+      !session?.user ||
+      !["trainer", "trainerManager"].includes(session.user.role)
+    ) {
       return NextResponse.json(
         { success: false, message: "Unauthorized access" },
         { status: 401 }
@@ -158,6 +160,72 @@ export async function GET() {
       );
     }
 
+    // --------------------------------------------------
+    // 1. Learning sessions assigned to this trainer
+    // --------------------------------------------------
+
+    const assignedLearningSessions = await db
+      .collection("learning_sessions")
+      .find({
+        trainerId: {
+          $in: [trainerId, trainerObjectId]
+        }
+      })
+      .sort({ startDate: -1, createdAt: -1 })
+      .toArray();
+
+    const learningToolIds = [
+      ...new Set(
+        assignedLearningSessions
+          .map(item => item.toolId?.toString())
+          .filter(id => id && ObjectId.isValid(id))
+      )
+    ];
+
+    const learningToolDocs = learningToolIds.length
+      ? await db.collection("tools")
+          .find({
+            _id: {
+              $in: learningToolIds.map(id => new ObjectId(id))
+            }
+          })
+          .project({
+            name: 1,
+            shortName: 1,
+            status: 1
+          })
+          .toArray()
+      : [];
+
+    const learningToolMap = new Map(
+      learningToolDocs.map(tool => [
+        tool._id.toString(),
+        tool
+      ])
+    );
+
+    const learningSessions = assignedLearningSessions.map(item => {
+      const toolId = item.toolId?.toString() || null;
+      const tool = toolId
+        ? learningToolMap.get(toolId)
+        : null;
+
+      return {
+        _id: item._id.toString(),
+        trainerId: item.trainerId?.toString() || trainerId,
+        toolId,
+        toolName: tool?.name || "Unknown Tool",
+        toolShortName: tool?.shortName || "",
+        startDate: item.startDate || null,
+        endDate: item.endDate || null,
+        status: item.status || "started",
+        note: item.note || "",
+        createdAt: item.createdAt || null,
+        updatedAt: item.updatedAt || null,
+        completedAt: item.completedAt || null
+      };
+    });
+
     const today = getLocalDate();
     const weekStart = getWeekStart(today);
     const weekEnd = addDays(weekStart, 6);
@@ -165,7 +233,7 @@ export async function GET() {
     const monthEnd = getMonthEnd(today);
 
     // --------------------------------------------------
-    // 1. Trainer batches
+    // 2. Trainer batches
     // --------------------------------------------------
 
     const batches = await db.collection("batches")
@@ -182,7 +250,7 @@ export async function GET() {
     const batchIds = batches.map(batch => batch._id);
 
     // --------------------------------------------------
-    // 2. Trainer sessions
+    // 3. Trainer sessions
     // --------------------------------------------------
 
     const allSessions = batchIds.length
@@ -196,7 +264,10 @@ export async function GET() {
       : [];
 
     const batchMap = new Map(
-      batches.map(batch => [batch._id.toString(), batch])
+      batches.map(batch => [
+        batch._id.toString(),
+        batch
+      ])
     );
 
     const trainerSessions = [];
@@ -266,9 +337,8 @@ export async function GET() {
         notes: item.notes || ""
       });
     }
-
-    // --------------------------------------------------
-    // 3. Tools
+        // --------------------------------------------------
+    // 4. Tools
     // --------------------------------------------------
 
     const trainerToolIds = new Set();
@@ -278,7 +348,9 @@ export async function GET() {
     });
 
     trainerSessions.forEach(item => {
-      if (item.toolId) trainerToolIds.add(item.toolId);
+      if (item.toolId) {
+        trainerToolIds.add(item.toolId);
+      }
     });
 
     const toolIds = [...trainerToolIds]
@@ -300,11 +372,14 @@ export async function GET() {
       : [];
 
     const toolMap = new Map(
-      tools.map(tool => [tool._id.toString(), tool])
+      tools.map(tool => [
+        tool._id.toString(),
+        tool
+      ])
     );
 
     // --------------------------------------------------
-    // 4. Courses
+    // 5. Courses
     // --------------------------------------------------
 
     const courseIds = [
@@ -326,11 +401,14 @@ export async function GET() {
       : [];
 
     const courseMap = new Map(
-      courses.map(course => [course._id.toString(), course])
+      courses.map(course => [
+        course._id.toString(),
+        course
+      ])
     );
 
     // --------------------------------------------------
-    // 5. Expand session date ranges into daily schedules
+    // 6. Expand session date ranges into daily schedules
     // --------------------------------------------------
 
     const dailyMap = new Map();
@@ -338,7 +416,6 @@ export async function GET() {
     for (const item of trainerSessions) {
       let currentDate = item.startDate;
 
-      // Protect against unexpectedly large date ranges.
       let count = 0;
 
       while (currentDate <= item.endDate && count < 370) {
@@ -360,7 +437,9 @@ export async function GET() {
 
         const day = dailyMap.get(key);
 
-        if (item.toolId) day.tools.add(item.toolId);
+        if (item.toolId) {
+          day.tools.add(item.toolId);
+        }
 
         day.sessionIds.push(item._id.toString());
         day.statuses.push(item.status);
@@ -404,11 +483,10 @@ export async function GET() {
     const weeklyHours = getHours(weekSchedule);
     const monthlyHours = getHours(monthSchedule);
 
-    // Unique occupied time on the calendar today.
     const uniqueTodayHours = calculateOverlap(todaySchedule);
 
     // --------------------------------------------------
-    // 6. Batch-wise workload
+    // 7. Batch-wise workload
     // --------------------------------------------------
 
     const batchData = batches.map(batch => {
@@ -422,13 +500,16 @@ export async function GET() {
 
       const upcoming = batchSessions
         .filter(item => item.endDate >= today)
-        .sort((a, b) => a.startDate.localeCompare(b.startDate));
+        .sort((a, b) =>
+          a.startDate.localeCompare(b.startDate)
+        );
 
       const assignedToolIds = [
         ...new Set(
           (batch.toolTrainerAssignments || [])
             .filter(
-              item => item.trainerId?.toString() === trainerId
+              item =>
+                item.trainerId?.toString() === trainerId
             )
             .map(item => item.toolId.toString())
         )
@@ -442,26 +523,34 @@ export async function GET() {
         endingTime: batch.endingTime || null,
         status: batch.status,
         batchType: batch.batchType || "regular",
-        course: courseMap.get(batch.courseId?.toString()) || null,
+        course: courseMap.get(
+          batch.courseId?.toString()
+        ) || null,
+
         tools: assignedToolIds.map(id => ({
           _id: id,
           name: toolMap.get(id)?.name || "Unknown Tool",
           shortName: toolMap.get(id)?.shortName || ""
         })),
+
         sessionCount: batchSessions.length,
         upcomingSessionCount: upcoming.length,
+
         scheduledHours: batchDays.reduce(
-          (sum, day) => sum + day.duration, 0
+          (sum, day) => sum + day.duration,
+          0
         ),
+
         todayHours: getHours(
           batchDays.filter(day => day.date === today)
         ),
+
         nextSession: upcoming[0] || null
       };
     });
 
     // --------------------------------------------------
-    // 7. Workload by tool
+    // 8. Workload by tool
     // --------------------------------------------------
 
     const toolWorkload = tools.map(tool => {
@@ -478,20 +567,26 @@ export async function GET() {
         name: tool.name,
         shortName: tool.shortName || "",
         sessionCount: related.length,
-        batchCount: new Set(related.map(item => item.batchId)).size,
+        batchCount: new Set(
+          related.map(item => item.batchId)
+        ).size,
+
         scheduledHours: relatedDays.reduce(
-          (sum, day) => sum + day.duration, 0
+          (sum, day) => sum + day.duration,
+          0
         )
       };
     });
 
     // --------------------------------------------------
-    // 8. Students
+    // 9. Students
     // --------------------------------------------------
 
     const assignments = batchIds.length
       ? await db.collection("student_batch_assignments")
-          .find({ batchId: { $in: batchIds } })
+          .find({
+            batchId: { $in: batchIds }
+          })
           .toArray()
       : [];
 
@@ -506,7 +601,8 @@ export async function GET() {
 
       const assignedTools = (batch.toolTrainerAssignments || [])
         .filter(
-          item => item.trainerId?.toString() === trainerId
+          item =>
+            item.trainerId?.toString() === trainerId
         )
         .map(item => item.toolId.toString());
 
@@ -517,7 +613,9 @@ export async function GET() {
         .map(id => id.toString());
 
       const belongsToTrainer = hasToolAssignments
-        ? studentTools.some(id => assignedTools.includes(id))
+        ? studentTools.some(id =>
+            assignedTools.includes(id)
+          )
         : (batch.trainers || []).some(
             id => id.toString() === trainerId
           );
@@ -535,12 +633,17 @@ export async function GET() {
           studentId,
           batchId,
           batchName: batch.name,
+
           courseName:
-            courseMap.get(batch.courseId?.toString())?.name || "N/A",
+            courseMap.get(
+              batch.courseId?.toString()
+            )?.name || "N/A",
+
           paymentStatus: assignment.paymentStatus || "N/A",
           totalFee: assignment.totalFee || 0,
           paidFee: assignment.paidFee || 0,
           balanceDue: assignment.balanceDue || 0,
+
           toolIds: studentTools.filter(id =>
             assignedTools.includes(id)
           )
@@ -549,14 +652,18 @@ export async function GET() {
     }
 
     const studentIds = [
-      ...new Set([...studentMap.values()].map(s => s.studentId))
+      ...new Set(
+        [...studentMap.values()].map(s => s.studentId)
+      )
     ]
       .filter(ObjectId.isValid)
       .map(id => new ObjectId(id));
 
     const studentRecords = studentIds.length
       ? await db.collection("dm")
-          .find({ _id: { $in: studentIds } })
+          .find({
+            _id: { $in: studentIds }
+          })
           .project({
             name: 1,
             email: 1,
@@ -585,9 +692,8 @@ export async function GET() {
         leadStatus: student?.status || "N/A"
       };
     });
-
-    // --------------------------------------------------
-    // 9. Schedule conflicts
+        // --------------------------------------------------
+    // 10. Schedule conflicts
     // --------------------------------------------------
 
     const conflicts = [];
@@ -597,7 +703,10 @@ export async function GET() {
 
       const overlapping = todaySchedule.filter(other => {
         if (other.batchId === day.batchId) return false;
-        if (!other.startTime || !other.endTime) return false;
+
+        if (!other.startTime || !other.endTime) {
+          return false;
+        }
 
         return (
           toMinutes(day.startTime) < toMinutes(other.endTime) &&
@@ -613,10 +722,12 @@ export async function GET() {
         if (!exists) {
           conflicts.push({
             date: today,
+
             batchIds: [
               day.batchId,
               ...overlapping.map(item => item.batchId)
             ],
+
             batchNames: [
               day.batchName,
               ...overlapping.map(item => item.batchName)
@@ -627,7 +738,7 @@ export async function GET() {
     }
 
     // --------------------------------------------------
-    // 10. Upcoming sessions
+    // 11. Upcoming sessions
     // --------------------------------------------------
 
     const upcomingSessions = trainerSessions
@@ -639,11 +750,13 @@ export async function GET() {
       .map(item => ({
         ...item,
         tool: toolMap.get(item.toolId) || null,
-        course: courseMap.get(item.courseId?.toString()) || null
+        course: courseMap.get(
+          item.courseId?.toString()
+        ) || null
       }));
 
     // --------------------------------------------------
-    // 11. Final response
+    // 12. Final response
     // --------------------------------------------------
 
     return NextResponse.json({
@@ -661,6 +774,18 @@ export async function GET() {
         totalBatches: batchData.length,
         totalStudents: students.length,
         totalTools: tools.length,
+
+        // Learning session summary
+        totalLearningSessions: learningSessions.length,
+
+        pendingLearningSessions: learningSessions.filter(
+          item => item.status === "started"
+        ).length,
+
+        completedLearningSessions: learningSessions.filter(
+          item => item.status === "completed"
+        ).length,
+
         totalCourses: new Set(
           batchData
             .map(batch => batch.course?._id?.toString())
@@ -700,7 +825,12 @@ export async function GET() {
       courses,
       students,
 
+      // Existing batch/class schedules
       sessions: trainerSessions,
+
+      // New learning assignments
+      learningSessions,
+
       upcomingSessions,
       dailySchedule,
       todaySchedule,
@@ -715,6 +845,7 @@ export async function GET() {
       {
         success: false,
         message: "Failed to load trainer dashboard",
+
         error: process.env.NODE_ENV === "development"
           ? error.message
           : undefined

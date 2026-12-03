@@ -323,6 +323,7 @@ export default function Sidebar({ session, collapsed, setCollapsed }) {
             active={pathname.includes("/batch")}
            items={[
   { href: `${isTrainer || isTrainerManager? '/trainer/batches' : '/batches'}`, label: `${isTrainer || isTrainerManager? 'Your Batches' : 'Batches'}`, active: pathname === "/batches" },
+  { href: `${isTrainer || isTrainerManager? '/trainer/learning-sessions' : '/learning-sessions'}`, label: "Learning Sessions", active: pathname === "/trainer/learning-sessions" },
   ...(isTrainerManager
   ? [
       {
@@ -334,6 +335,7 @@ export default function Sidebar({ session, collapsed, setCollapsed }) {
   : []),
 
   ...((isAdmin || isCounsellor || isTrainerManager) ? [
+     
     { href: "/students", label: "Students", active: pathname === "/students" },
     { href: "/batch-planner", label: "Batch Planner", active: pathname === "/batch-planner" },
     { href: "/course", label: "Course", active: pathname === "/course" },
