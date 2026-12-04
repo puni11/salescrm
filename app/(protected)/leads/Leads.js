@@ -1069,7 +1069,7 @@ export default function App({ session }) {
       <aside className="sticky top-0 hidden h-screen w-[280px] shrink-0 overflow-y-auto  bg-white lg:block">
        
 
-        {session?.user?.role === "admin" && (
+        
           <TargetsPanel
             month={achievementMonth}
             setMonth={setAchievementMonth}
@@ -1080,7 +1080,6 @@ export default function App({ session }) {
             setExpandedCounsellor={setExpandedCounsellor}
             formatINR={formatINR}
           />
-        )}
       </aside>
 
       {/* ===== MAIN CONTENT ===== */}
