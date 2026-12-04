@@ -55,15 +55,6 @@ function formatCurrency(amount) {
 
 export async function GET(request) {
   try {
-    if (!(await checkAdmin())) {
-      return NextResponse.json(
-        {
-          success: false,
-          message: "Unauthorized access",
-        },
-        { status: 403 }
-      );
-    }
 
     const { searchParams } = new URL(request.url);
 
