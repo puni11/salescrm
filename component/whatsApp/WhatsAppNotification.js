@@ -403,7 +403,7 @@ export default function WhatsAppNotification({ session }) {
             : "Turn on message sound"
         }
         aria-pressed={soundEnabled}
-        className="fixed top-10 right-12 z-[99999] inline-flex items-center gap-1.5 border border-gray-200 rounded-md bg-white px-2.5 py-1.5 text-[13px] font-medium text-[#37352F] shadow-sm transition-colors hover:bg-[#F7F6F3] dark:bg-[#252525] dark:text-[#E6E6E5] dark:hover:bg-[#2F2F2F]"
+        className="fixed bottom-18 left-48 z-[99999] inline-flex items-center gap-1.5 border border-gray-200 rounded-full bg-blue-900 px-3 py-3 text-[13px] font-medium text-[#e9e9e9] shadow-sm transition-colors hover:bg-[#F7F6F3] dark:bg-[#050d5c] dark:text-[#E6E6E5] dark:hover:bg-[#2F2F2F]"
       >
         {soundEnabled ? (
           <Volume2 size={14} />
@@ -411,7 +411,6 @@ export default function WhatsAppNotification({ session }) {
           <VolumeX size={14} />
         )}
 
-        {soundEnabled ? "Sound on" : "Sound off"}
       </button>
 
       {/* Notification toast */}

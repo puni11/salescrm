@@ -29,7 +29,6 @@ import {
   ChevronLeft,
   Video,
   SendIcon,
-  Target,
 } from "lucide-react";
 import toast from "react-hot-toast";
 import DashboardStats from "@/component/DashboardStats";
@@ -44,7 +43,7 @@ import MobileFilter from "@/component/MobileFilters";
 import FolloUpModal from "@/component/FolloUpModal";
 import OtherCourseModal from "@/component/OtherCourseModal";
 import ChangeCounsellor from "@/component/ChangeCounsellorModal";
-import TargetsSidebar from "@/component/TargetsSidebar";
+import TargetsPanel from "@/component/TargetsSidebar";
 
 // --- CONSTANTS ---
 const PROFILES = ["student", "fresher", "professional", "business", "other"];
@@ -223,8 +222,7 @@ export default function App({ session }) {
   const [searchOpen, setSearchOpen] = useState(false);
   const searchRef = useRef(null);
 
-  // Targets sidebar
-  const [isTargetsOpen, setIsTargetsOpen] = useState(false);
+  // Targets panel (left sidebar, admin only)
   const [achievementMonth, setAchievementMonth] = useState(() => {
     const now = new Date();
     return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
@@ -399,13 +397,13 @@ export default function App({ session }) {
     }
   };
 
-  // Only fetch when the sidebar is open (and re-fetch when the month changes)
+  // Always loaded for admins (panel is permanently visible); re-fetch when the month changes
   useEffect(() => {
-    if (session?.user?.role === "admin" && isTargetsOpen) {
+    if (session?.user?.role === "admin") {
       fetchAchievementReport();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [achievementMonth, session?.user?.role, isTargetsOpen]);
+  }, [achievementMonth, session?.user?.role]);
 
   const formatINR = (amount = 0) =>
     new Intl.NumberFormat("en-IN", {
@@ -1055,20 +1053,49 @@ export default function App({ session }) {
     "inline-flex h-7 w-7 items-center justify-center rounded-[4px] text-[#787774] transition-colors hover:bg-[rgba(55,53,47,0.08)]";
 
   return (
-    <div className="flex min-h-screen flex-col bg-white text-[#37352F]">
-      <div className="px-4 py-0 sm:px-8 lg:px-[12px]">
-        {/* Title */}
-        <div className="flex items-center gap-3">
+    <div>
+       <div className="flex items-center gap-3 px-6 py-2">
           <h1 className="text-[24px] font-bold leading-tight tracking-[-0.01em] sm:text-[24px]">
             Leads Management
           </h1>
         </div>
-        <p className="mt-1 text-xs text-[#787774]">
+        <p className="mt-1 text-xs text-[#787774] px-6">
           Manage and track your platform inquiries.
         </p>
+        
+    <div className="flex min-h-screen bg-white text-[#37352F] mt-6">
+      
+      {/* ===== LEFT SIDEBAR: stats + targets (desktop) ===== */}
+      <aside className="sticky top-0 hidden h-screen w-[280px] shrink-0 overflow-y-auto  bg-white lg:block">
+       
 
+        {session?.user?.role === "admin" && (
+          <TargetsPanel
+            month={achievementMonth}
+            setMonth={setAchievementMonth}
+            report={achievementReport}
+            loading={achievementLoading}
+            onRefresh={fetchAchievementReport}
+            expandedCounsellor={expandedCounsellor}
+            setExpandedCounsellor={setExpandedCounsellor}
+            formatINR={formatINR}
+          />
+        )}
+      </aside>
+
+      {/* ===== MAIN CONTENT ===== */}
+      <div className="min-w-0 flex-1 px-4 py-0 sm:px-8 lg:px-[12px]">
+        {/* Title */}
+     
+       
+    {stats && (
+          <div className="border-b border-[#E9E9E7] p-4">
+            <DashboardStats stats={stats} />
+          </div>
+        )}
+        {/* Stats on screens where the sidebar is hidden */}
         {stats && (
-          <div className="mt-4">
+          <div className="mt-4 lg:hidden">
             <DashboardStats stats={stats} />
           </div>
         )}
@@ -1189,17 +1216,6 @@ export default function App({ session }) {
               <option value={200}>200 per page</option>
               <option value={500}>500 per page</option>
             </select>
-
-            {session?.user?.role === "admin" && (
-              <button
-                type="button"
-                onClick={() => setIsTargetsOpen(true)}
-                className="inline-flex h-7 items-center gap-1.5 rounded-[4px] px-2 text-sm text-[#787774] transition-colors hover:bg-[rgba(55,53,47,0.08)]"
-              >
-                <Target size={15} />
-                Targets
-              </button>
-            )}
 
             {session?.user?.role === 'admin' && (
               <button
@@ -1564,20 +1580,6 @@ export default function App({ session }) {
         )}
       </div>
 
-      {/* --- TARGETS SIDEBAR (admin only) --- */}
-    
-        <TargetsSidebar
-          open={isTargetsOpen}
-          onClose={() => setIsTargetsOpen(false)}
-          month={achievementMonth}
-          setMonth={setAchievementMonth}
-          report={achievementReport}
-          loading={achievementLoading}
-          onRefresh={fetchAchievementReport}
-          expandedCounsellor={expandedCounsellor}
-          setExpandedCounsellor={setExpandedCounsellor}
-          formatINR={formatINR}
-        />
       {/* --- SIDEBAR (Lead Details) --- */}
       {selectedLead && (
         <LeadDetails
@@ -2010,6 +2012,7 @@ export default function App({ session }) {
         setIsMobileFiltersOpen={setIsMobileFiltersOpen}
         renderFilters={renderFilters}
       />
+    </div>
     </div>
   );
 }
