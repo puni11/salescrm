@@ -397,9 +397,8 @@ export default function App({ session }) {
 
   // Always loaded for admins (panel is permanently visible); re-fetch when the month changes
   useEffect(() => {
-    if (session?.user?.role === "admin") {
       fetchAchievementReport();
-    }
+    
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [achievementMonth, session?.user?.role]);
 
