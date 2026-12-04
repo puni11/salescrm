@@ -376,8 +376,6 @@ export default function App({ session }) {
 
   // Monthly target & achievement (admin only)
   const fetchAchievementReport = async () => {
-    if (session?.user?.role !== "admin") return;
-
     setAchievementLoading(true);
 
     try {
