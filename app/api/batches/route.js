@@ -13,7 +13,7 @@ const VALID_STATUSES = [
   "completed",
 ];
 
-// Batch type: "normal" is the default (also used for older batches without a type)
+// Batch type: "regular" is the default (also used for older batches without a type)
 const VALID_BATCH_TYPES = ["regular", "special"];
 const DEFAULT_BATCH_TYPE = "regular";
 
@@ -39,13 +39,33 @@ function validateBatch(body) {
   const tools = body.tools;
   const assignments = body.toolTrainerAssignments;
 
-  // Missing / empty type falls back to "normal"
+  // Missing / empty type falls back to "regular"
   const batchType =
     body.batchType === undefined ||
     body.batchType === null ||
     body.batchType === ""
       ? DEFAULT_BATCH_TYPE
       : String(body.batchType).trim().toLowerCase();
+
+  // Weekend batch flag. Missing / empty value falls back to false (older batches).
+  let isWeekEndBatch = false;
+  const rawWeekend = body.isWeekEndBatch;
+
+  if (
+    rawWeekend !== undefined &&
+    rawWeekend !== null &&
+    rawWeekend !== ""
+  ) {
+    if (typeof rawWeekend === "boolean") {
+      isWeekEndBatch = rawWeekend;
+    } else if (rawWeekend === "true") {
+      isWeekEndBatch = true;
+    } else if (rawWeekend === "false") {
+      isWeekEndBatch = false;
+    } else {
+      return { error: "isWeekEndBatch must be true or false" };
+    }
+  }
 
   if (!name) {
     return { error: "Batch name is required" };
@@ -156,7 +176,7 @@ function validateBatch(body) {
 
   if (!VALID_BATCH_TYPES.includes(batchType)) {
     return {
-      error: "Batch type must be normal or special",
+      error: "Batch type must be regular or special",
     };
   }
 
@@ -176,6 +196,7 @@ function validateBatch(body) {
       endingTime,
       status,
       batchType,
+      isWeekEndBatch,
     },
   };
 }
@@ -307,6 +328,7 @@ export async function GET(request) {
     const status = searchParams.get("status");
     const courseId = searchParams.get("courseId");
     const batchType = searchParams.get("batchType");
+    const isWeekEndParam = searchParams.get("isWeekEndBatch"); // "true" | "false"
 
     const { collection } = await getCollection();
 
@@ -338,6 +360,16 @@ export async function GET(request) {
     if (batchType && !VALID_BATCH_TYPES.includes(batchType)) {
       return NextResponse.json(
         { success: false, message: "Invalid batch type" },
+        { status: 400 }
+      );
+    }
+
+    if (
+      isWeekEndParam !== null &&
+      !["true", "false"].includes(isWeekEndParam)
+    ) {
+      return NextResponse.json(
+        { success: false, message: "Invalid isWeekEndBatch value" },
         { status: 400 }
       );
     }
@@ -386,6 +418,13 @@ export async function GET(request) {
       filter.batchType = "special";
     } else if (batchType === "regular") {
       filter.batchType = { $ne: "special" };
+    }
+
+    // Older batches without isWeekEndBatch count as weekday batches
+    if (isWeekEndParam === "true") {
+      filter.isWeekEndBatch = true;
+    } else if (isWeekEndParam === "false") {
+      filter.isWeekEndBatch = { $ne: true };
     }
 
     // =========================================
@@ -648,6 +687,7 @@ export async function GET(request) {
 
         // =========================================
         // ADD SESSION DATA + DEFAULT BATCH TYPE
+        // + DEFAULT WEEKEND FLAG
         // =========================================
 
         {
@@ -679,6 +719,11 @@ export async function GET(request) {
                 "special",
                 DEFAULT_BATCH_TYPE,
               ],
+            },
+
+            // Always return a real boolean, even for older documents
+            isWeekEndBatch: {
+              $eq: ["$isWeekEndBatch", true],
             },
           },
         },
@@ -868,7 +913,7 @@ export async function POST(request) {
 
     const now = new Date();
 
-    // batchData already includes the validated batchType
+    // batchData already includes the validated batchType and isWeekEndBatch
     const batch = {
       ...batchData,
       studentIds: [],
@@ -938,7 +983,7 @@ export async function PATCH(request) {
 
     const body = await request.json();
 
-    // Status-only updates (batch type is left untouched)
+    // Status-only updates (batch type and weekend flag are left untouched)
     const suppliedKeys = Object.keys(body);
     const statusOnly =
       suppliedKeys.length === 1 &&
@@ -990,9 +1035,12 @@ export async function PATCH(request) {
         body.toolTrainerAssignments ??
         existing.toolTrainerAssignments,
       status: body.status ?? existing.status,
-      // Keep the saved type if none is sent; old batches default to "normal"
+      // Keep the saved type if none is sent; old batches default to "regular"
       batchType:
         body.batchType ?? existing.batchType ?? DEFAULT_BATCH_TYPE,
+      // Keep the saved flag if none is sent; old batches default to false
+      isWeekEndBatch:
+        body.isWeekEndBatch ?? existing.isWeekEndBatch ?? false,
     };
 
     const validation = validateBatch(mergedBody);

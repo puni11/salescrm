@@ -3,286 +3,345 @@
 
 import { useEffect, useMemo, useState } from "react";
 import {
-  LayoutDashboard,
-  Users,
-  Layers,
-  Wrench,
-  BookOpen,
-  CalendarDays,
+  ArrowLeft,
   Clock,
-  RefreshCw,
-  Search,
-  ChevronRight,
-  ChevronDown,
-  AlertTriangle,
-  CheckCircle2,
-  GraduationCap,
-  ArrowUpRight,
+  CalendarDays,
+  BookOpen,
+  Users,
+  Wrench,
   Activity,
-  NotebookPen,
-  Menu,
-  FileText,
-  CalendarCheck,
-  MoreHorizontal
+  CheckCircle2,
+  AlertCircle,
+  RefreshCw,
+  Loader2,
+  BarChart3,
+  GraduationCap,
+  CalendarRange,
+  Timer,
 } from "lucide-react";
-import toast from "react-hot-toast";
 
-/* --------------------------------------------------
-   HELPERS
--------------------------------------------------- */
+// --------------------------------------------------
+// HELPERS
+// --------------------------------------------------
+
+const formatDate = (date) => {
+  if (!date) return "—";
+
+  return new Date(`${String(date).slice(0, 10)}T00:00:00`).toLocaleDateString(
+    "en-IN",
+    {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+    }
+  );
+};
 
 const formatHours = (hours = 0) => {
-  const minutes = Math.round(Number(hours || 0) * 60);
-  const h = Math.floor(minutes / 60);
-  const m = minutes % 60;
+  const value = Number(hours || 0);
 
-  if (!h) return `${m}m`;
-  if (!m) return `${h}h`;
-  return `${h}h ${m}m`;
-};
-
-const formatDate = date => {
-  if (!date) return "N/A";
-
-  const parsed = new Date(`${String(date).slice(0, 10)}T00:00:00`);
-
-  if (Number.isNaN(parsed.getTime())) return "N/A";
-
-  return parsed.toLocaleDateString("en-IN", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric"
-  });
-};
-
-const formatTime = time => {
-  if (!time) return "N/A";
-
-  const [hour, minute] = String(time).split(":").map(Number);
-
-  if (!Number.isFinite(hour) || !Number.isFinite(minute)) {
-    return time;
+  if (value < 1) {
+    return `${Math.round(value * 60)} min`;
   }
 
+  const wholeHours = Math.floor(value);
+  const minutes = Math.round((value - wholeHours) * 60);
+
+  return minutes
+    ? `${wholeHours}h ${minutes}m`
+    : `${wholeHours}h`;
+};
+
+const formatTime = (time) => {
+  if (!time) return "—";
+
+  const [hours, minutes] = time.split(":");
   const date = new Date();
-  date.setHours(hour, minute, 0, 0);
+
+  date.setHours(Number(hours), Number(minutes), 0, 0);
 
   return date.toLocaleTimeString("en-IN", {
-    hour: "2-digit",
+    hour: "numeric",
     minute: "2-digit",
-    hour12: true
   });
 };
 
-const getStatusColor = status => {
-  const value = String(status || "").toLowerCase();
-
-  if (["completed", "paid", "success", "active", "ongoing"].some(x => value.includes(x))) {
-    return "green";
-  }
-
-  if (["started", "pending", "partial", "scheduled", "due"].some(x => value.includes(x))) {
-    return "yellow";
-  }
-
-  if (["cancelled", "failed", "overdue", "rejected"].some(x => value.includes(x))) {
-    return "red";
-  }
-
-  return "gray";
+const TAG = {
+  gray: "bg-[#e3e2e0] text-[#32302c]",
+  green: "bg-[#dbeddb] text-[#1c3829]",
+  blue: "bg-[#d3e5ef] text-[#183347]",
+  red: "bg-[#ffe2dd] text-[#5d1715]",
+  orange: "bg-[#faebdd] text-[#754b25]",
 };
 
-const getInitials = name => {
-  return String(name || "T")
-    .split(" ")
-    .filter(Boolean)
-    .slice(0, 2)
-    .map(word => word[0])
-    .join("")
-    .toUpperCase();
-};
-
-const todayString = () => {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Kolkata",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit"
-  }).formatToParts(new Date());
-
-  const values = Object.fromEntries(parts.map(p => [p.type, p.value]));
-
-  return `${values.year}-${values.month}-${values.day}`;
-};
-
-/* --------------------------------------------------
-   UI COMPONENTS
--------------------------------------------------- */
-
-const Tag = ({ children, color = "gray" }) => {
-  const styles = {
-    gray: "bg-[#f1f1ef] text-[#66645f]",
-    green: "bg-[#e5f3e8] text-[#287443]",
-    yellow: "bg-[#fff3d9] text-[#9a6a12]",
-    red: "bg-[#fde9e7] text-[#b5473e]",
-    blue: "bg-[#e8f0fc] text-[#3867a8]",
-    purple: "bg-[#f0eafa] text-[#7653a5]"
-  };
-
+function Tag({ color = "gray", children }) {
   return (
-    <span className={`inline-flex items-center rounded-md px-2 py-1 text-[11px] font-medium ${styles[color] || styles.gray}`}>
+    <span
+      className={`inline-flex items-center rounded-[3px] px-1.5 py-0.5 text-[11px] leading-[1.4] ${TAG[color]}`}
+    >
       {children}
     </span>
   );
-};
+}
 
-const SectionTitle = ({ title, subtitle, action }) => (
-  <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
-    <div>
-      <h2 className="text-[16px] font-semibold tracking-tight text-[#252521]">
-        {title}
+function SectionTitle({ children, count }) {
+  return (
+    <div className="mb-3 flex items-center gap-2">
+      <h2 className="text-base font-semibold text-[#37352f]">
+        {children}
       </h2>
-      {subtitle && (
-        <p className="mt-1 text-[12px] text-[#999891]">{subtitle}</p>
+
+      {count !== undefined && (
+        <span className="text-sm text-[#9b9a97]">
+          {count}
+        </span>
       )}
     </div>
-    {action}
-  </div>
-);
+  );
+}
 
-const Card = ({ children, className = "" }) => (
-  <div className={`rounded-xl border border-[#eaeae7] bg-white ${className}`}>
-    {children}
-  </div>
-);
-
-const EmptyState = ({ message = "Nothing to display yet.", icon: Icon = FileText }) => (
-  <div className="flex flex-col items-center justify-center py-12 text-center">
-    <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-xl bg-[#f5f5f3] text-[#aaa9a2]">
-      <Icon size={20} />
-    </div>
-    <p className="text-[13px] text-[#85847d]">{message}</p>
-  </div>
-);
-
-const ProgressBar = ({ value = 0, color = "bg-[#37352f]" }) => (
-  <div className="h-1.5 overflow-hidden rounded-full bg-[#efefed]">
-    <div
-      className={`h-full rounded-full transition-all ${color}`}
-      style={{ width: `${Math.min(100, Math.max(0, value))}%` }}
-    />
-  </div>
-);
-
-const StatCard = ({ icon: Icon, label, value, note, accent = "gray" }) => {
-  const accents = {
-    gray: "bg-[#f3f3f1] text-[#65645e]",
-    blue: "bg-[#eaf1fc] text-[#4a70ad]",
-    green: "bg-[#e8f3e9] text-[#418454]",
-    purple: "bg-[#f1ebf8] text-[#8063a5]",
-    orange: "bg-[#fff1e3] text-[#b4773e]"
-  };
-
+function Card({ children, className = "" }) {
   return (
-    <Card className="p-4 transition hover:border-[#d6d6d1]">
-      <div className="flex items-center justify-between">
-        <div className={`flex h-9 w-9 items-center justify-center rounded-lg ${accents[accent]}`}>
-          <Icon size={17} />
-        </div>
-        <MoreHorizontal size={17} className="text-[#c4c3bd]" />
+    <div
+      className={`rounded-[5px] border border-[rgba(55,53,47,0.09)] bg-white ${className}`}
+    >
+      {children}
+    </div>
+  );
+}
+
+function EmptyState({ message }) {
+  return (
+    <div className="flex items-center gap-3 rounded-[4px] bg-[#f7f6f3] px-4 py-5 text-sm text-[#787774]">
+      <CalendarDays className="h-4 w-4 text-[#9b9a97]" />
+      {message}
+    </div>
+  );
+}
+
+function Stat({ label, value, icon: Icon }) {
+  return (
+    <div className="px-4 py-3 first:pl-0">
+      <div className="flex items-center gap-1.5 text-[12px] text-[#787774]">
+        {Icon && <Icon className="h-3.5 w-3.5" />}
+        {label}
       </div>
 
-      <p className="mt-4 text-[12px] text-[#8b8a83]">{label}</p>
-      <p className="mt-1 text-[25px] font-semibold tracking-tight text-[#292924]">
+      <p className="mt-1 text-2xl font-semibold text-[#37352f]">
+        {value ?? 0}
+      </p>
+    </div>
+  );
+}
+
+function StatRow({ children, cols = "sm:grid-cols-4" }) {
+  return (
+    <div
+      className={`grid grid-cols-2 divide-[rgba(55,53,47,0.09)] border-y border-[rgba(55,53,47,0.09)] sm:divide-x ${cols}`}
+    >
+      {children}
+    </div>
+  );
+}
+
+function IconButton({ onClick, label, children }) {
+  return (
+    <button
+      onClick={onClick}
+      aria-label={label}
+      className="inline-flex items-center gap-1.5 rounded-[4px] px-2 py-1 text-sm text-[#787774] transition-colors hover:bg-[rgba(55,53,47,0.06)]"
+    >
+      {children}
+    </button>
+  );
+}
+
+// --------------------------------------------------
+// WORKLOAD COMPONENTS
+// --------------------------------------------------
+
+function WorkloadMetric({ label, value, icon: Icon }) {
+  return (
+    <div className="rounded-[5px] bg-[#f7f7f5] p-3">
+      <div className="flex items-center gap-1.5 text-[11px] text-[#85847d]">
+        {Icon && <Icon size={13} />}
+        {label}
+      </div>
+
+      <p className="mt-2 text-xl font-semibold text-[#37352f]">
         {value}
       </p>
-      {note && <p className="mt-1 text-[11px] text-[#a09f98]">{note}</p>}
-    </Card>
+    </div>
   );
-};
+}
 
-/* --------------------------------------------------
-   WEEKLY CHART
--------------------------------------------------- */
+function WorkloadCard({ title, workload, color = "gray" }) {
+  const weekdayHours = workload?.weekday?.totalHours || 0;
+  const weekendHours = workload?.weekend?.totalHours || 0;
+  const totalHours = workload?.totalHours || 0;
 
-function WeeklyChart({ schedule = [] }) {
-  const days = useMemo(() => {
-    const today = todayString();
-    const current = new Date(`${today}T00:00:00`);
-    const weekday = current.getDay();
-    const mondayOffset = weekday === 0 ? -6 : 1 - weekday;
+  const weekdayPercent = totalHours
+    ? (weekdayHours / totalHours) * 100
+    : 0;
 
-    const monday = new Date(current);
-    monday.setDate(current.getDate() + mondayOffset);
-
-    const result = [];
-
-    for (let i = 0; i < 7; i++) {
-      const date = new Date(monday);
-      date.setDate(monday.getDate() + i);
-
-      const key = [
-        date.getFullYear(),
-        String(date.getMonth() + 1).padStart(2, "0"),
-        String(date.getDate()).padStart(2, "0")
-      ].join("-");
-
-      const hours = schedule
-        .filter(item => item.date === key)
-        .reduce((sum, item) => sum + Number(item.duration || 0), 0);
-
-      result.push({
-        key,
-        label: date.toLocaleDateString("en-IN", { weekday: "short" }),
-        hours,
-        isToday: key === today
-      });
-    }
-
-    return result;
-  }, [schedule]);
-
-  const max = Math.max(4, ...days.map(day => day.hours));
+  const weekendPercent = totalHours
+    ? (weekendHours / totalHours) * 100
+    : 0;
 
   return (
-    <Card className="p-5">
+    <Card className="p-4">
       <div className="flex items-start justify-between gap-3">
         <div>
-          <h3 className="text-[14px] font-semibold text-[#37352f]">
-            Teaching activity
-          </h3>
+          <p className="text-[13px] font-semibold text-[#37352f]">
+            {title}
+          </p>
+
           <p className="mt-1 text-[11px] text-[#999891]">
-            Scheduled teaching hours this week
+            {formatDate(workload?.period?.startDate)} –{" "}
+            {formatDate(workload?.period?.endDate)}
           </p>
         </div>
-        <Tag color="blue">This week</Tag>
+
+        <div className="rounded-lg bg-[#f1f1ef] p-2 text-[#65645e]">
+          <Clock size={17} />
+        </div>
       </div>
 
-      <div className="mt-7 flex h-[170px] items-end justify-between gap-3">
-        {days.map(day => {
-          const height = day.hours
-            ? Math.max(5, (day.hours / max) * 125)
-            : 3;
+      <div className="mt-5">
+        <p className="text-[11px] text-[#999891]">
+          Total scheduled teaching hours
+        </p>
+
+        <p className="mt-1 text-3xl font-semibold tracking-tight text-[#37352f]">
+          {formatHours(totalHours)}
+        </p>
+      </div>
+
+      <div className="mt-5 grid grid-cols-2 gap-2">
+        <WorkloadMetric
+          label="Weekdays"
+          value={formatHours(weekdayHours)}
+        />
+
+        <WorkloadMetric
+          label="Weekends"
+          value={formatHours(weekendHours)}
+        />
+      </div>
+
+      <div className="mt-4">
+        <div className="mb-2 flex h-2 overflow-hidden rounded-full bg-[#efefed]">
+          <div
+            className="bg-[#6b8f71]"
+            style={{ width: `${weekdayPercent}%` }}
+          />
+
+          <div
+            className="bg-[#d5a66c]"
+            style={{ width: `${weekendPercent}%` }}
+          />
+        </div>
+
+        <div className="flex flex-wrap justify-between gap-2 text-[10px] text-[#85847d]">
+          <span>
+            Weekdays {weekdayPercent.toFixed(0)}%
+          </span>
+
+          <span>
+            Weekends {weekendPercent.toFixed(0)}%
+          </span>
+        </div>
+      </div>
+
+      <div className="mt-4 grid grid-cols-2 gap-3 border-t border-[rgba(55,53,47,0.09)] pt-3">
+        <div>
+          <p className="text-[11px] text-[#999891]">
+            Scheduled sessions
+          </p>
+
+          <p className="mt-1 text-lg font-semibold">
+            {workload?.totalScheduledSessions || 0}
+          </p>
+        </div>
+
+        <div>
+          <p className="text-[11px] text-[#999891]">
+            Teaching days
+          </p>
+
+          <p className="mt-1 text-lg font-semibold">
+            {workload?.totalTeachingDays || 0}
+          </p>
+        </div>
+      </div>
+    </Card>
+  );
+}
+
+function DailyWorkload({ workload }) {
+  const days = workload?.dailyBreakdown || [];
+
+  if (!days.length) {
+    return (
+      <EmptyState message="No scheduled workload found for this period." />
+    );
+  }
+
+  const maxHours = Math.max(
+    1,
+    ...days.map((day) => Number(day.totalHours || 0))
+  );
+
+  return (
+    <Card className="overflow-hidden">
+      <div className="border-b border-[rgba(55,53,47,0.09)] px-4 py-3">
+        <h3 className="text-[13px] font-semibold text-[#37352f]">
+          Daily workload
+        </h3>
+
+        <p className="mt-1 text-[11px] text-[#999891]">
+          Scheduled teaching hours for each day
+        </p>
+      </div>
+
+      <div className="divide-y divide-[rgba(55,53,47,0.07)]">
+        {days.map((day) => {
+          const hours = Number(day.totalHours || 0);
+          const percentage = (hours / maxHours) * 100;
 
           return (
-            <div key={day.key} className="flex h-full flex-1 flex-col items-center justify-end">
-              <span className="mb-2 text-[10px] text-[#85847d]">
-                {day.hours ? `${day.hours.toFixed(1)}h` : ""}
-              </span>
+            <div
+              key={day.date}
+              className="grid grid-cols-[1fr_auto] items-center gap-4 px-4 py-3 sm:grid-cols-[1fr_1.2fr_auto]"
+            >
+              <div>
+                <p className="text-[12px] font-medium text-[#37352f]">
+                  {day.day}
+                </p>
 
-              <div className="flex h-[125px] w-full items-end justify-center">
-                <div
-                  className={`w-full max-w-[38px] rounded-t-md transition-all ${
-                    day.isToday ? "bg-[#37352f]" : "bg-[#d9d9d4]"
-                  }`}
-                  style={{ height: `${height}px` }}
-                  title={`${day.label}: ${formatHours(day.hours)}`}
-                />
+                <p className="mt-0.5 text-[11px] text-[#999891]">
+                  {formatDate(day.date)}
+                </p>
               </div>
 
-              <span className={`mt-3 text-[11px] ${day.isToday ? "font-semibold text-[#37352f]" : "text-[#999891]"}`}>
-                {day.label}
-              </span>
+              <div className="hidden sm:block">
+                <div className="h-1.5 overflow-hidden rounded-full bg-[#efefed]">
+                  <div
+                    className="h-full rounded-full bg-[#6b8f71]"
+                    style={{ width: `${percentage}%` }}
+                  />
+                </div>
+              </div>
+
+              <div className="text-right">
+                <p className="text-[13px] font-semibold text-[#37352f]">
+                  {formatHours(hours)}
+                </p>
+
+                <p className="mt-0.5 text-[10px] text-[#999891]">
+                  {day.sessions || 0} sessions
+                </p>
+              </div>
             </div>
           );
         })}
@@ -291,955 +350,683 @@ function WeeklyChart({ schedule = [] }) {
   );
 }
 
-/* --------------------------------------------------
-   TOOL CHART
--------------------------------------------------- */
+// --------------------------------------------------
+// SESSION COMPONENTS
+// --------------------------------------------------
 
-function ToolChart({ tools = [] }) {
-  const total = tools.reduce(
-    (sum, tool) => sum + Number(tool.sessionCount || 0),
-    0
-  );
-
-  const colors = [
-    "bg-[#37352f]",
-    "bg-[#8b8a83]",
-    "bg-[#b8b7b0]",
-    "bg-[#d5d4ce]",
-    "bg-[#e9e8e3]"
-  ];
+function SessionRow({ session }) {
+  const weekend = session.isWeekEndBatch;
 
   return (
-    <Card className="p-5">
-      <div>
-        <h3 className="text-[14px] font-semibold text-[#37352f]">
-          Tool distribution
-        </h3>
-        <p className="mt-1 text-[11px] text-[#999891]">
-          Sessions by assigned tool
-        </p>
+    <div className="rounded-[4px] px-2 py-3 transition-colors hover:bg-[rgba(55,53,47,0.04)]">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <BookOpen className="h-4 w-4 text-[#9b9a97]" />
+
+        <span className="font-medium text-[#37352f]">
+          {session.batchName || session.batch?.name || "Batch"}
+        </span>
+
+        <Tag color={weekend ? "orange" : "blue"}>
+          {weekend ? "Weekend" : "Weekday"}
+        </Tag>
       </div>
 
-      {tools.length ? (
-        <>
-          <div className="mt-6 flex h-3 overflow-hidden rounded-full bg-[#f1f1ef]">
-            {tools.map((tool, index) => (
-              <div
-                key={tool._id}
-                className={colors[index % colors.length]}
-                style={{
-                  width: `${total ? (tool.sessionCount / total) * 100 : 0}%`
-                }}
-                title={tool.name}
-              />
-            ))}
-          </div>
+      <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 pl-[22px] text-[12px] text-[#787774]">
+        <span className="flex items-center gap-1.5">
+          <CalendarDays className="h-3.5 w-3.5" />
+          {formatDate(session.startDate || session.date)}
+        </span>
 
-          <div className="mt-6 space-y-4">
-            {tools.slice(0, 5).map((tool, index) => (
-              <div key={tool._id}>
-                <div className="mb-2 flex items-center justify-between gap-3">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <span className={`h-2.5 w-2.5 shrink-0 rounded-sm ${colors[index % colors.length]}`} />
-                    <span className="truncate text-[12px] text-[#55544e]">
-                      {tool.shortName || tool.name}
-                    </span>
-                  </div>
-                  <span className="text-[11px] text-[#85847d]">
-                    {tool.sessionCount || 0} sessions
-                  </span>
-                </div>
+        <span className="flex items-center gap-1.5">
+          <Clock className="h-3.5 w-3.5" />
+          {formatTime(session.startTime)} –{" "}
+          {formatTime(session.endTime)}
+        </span>
 
-                <ProgressBar
-                  value={total ? (tool.sessionCount / total) * 100 : 0}
-                  color={colors[index % colors.length]}
-                />
-              </div>
-            ))}
-          </div>
-        </>
-      ) : (
-        <EmptyState message="Tool workload will appear here." icon={Wrench} />
-      )}
-    </Card>
-  );
-}
-
-/* --------------------------------------------------
-   LEARNING SESSIONS
--------------------------------------------------- */
-
-function LearningSessions({ sessions = [] }) {
-  const [filter, setFilter] = useState("all");
-
-  const filtered = sessions.filter(item => {
-    if (filter === "all") return true;
-    return item.status === filter;
-  });
-
-  const completed = sessions.filter(
-    item => item.status === "completed"
-  ).length;
-
-  const percentage = sessions.length
-    ? Math.round((completed / sessions.length) * 100)
-    : 0;
-
-  return (
-    <div className="space-y-5">
-      <Card className="p-5">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-2">
-              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#f1ebf8] text-[#8063a5]">
-                <GraduationCap size={18} />
-              </div>
-              <div>
-                <h3 className="text-[14px] font-semibold">Learning progress</h3>
-                <p className="text-[11px] text-[#999891]">
-                  Your assigned learning sessions
-                </p>
-              </div>
-            </div>
-          </div>
-
-          <p className="text-[26px] font-semibold text-[#37352f]">
-            {percentage}%
-          </p>
-        </div>
-
-        <div className="mt-5">
-          <ProgressBar value={percentage} color="bg-[#8063a5]" />
-        </div>
-
-        <div className="mt-4 flex flex-wrap gap-5 text-[12px] text-[#85847d]">
-          <span>{sessions.length} total assignments</span>
-          <span>{completed} completed</span>
-          <span>{sessions.length - completed} remaining</span>
-        </div>
-      </Card>
-
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h3 className="text-[14px] font-semibold">My learning assignments</h3>
-
-        <div className="flex gap-1 rounded-lg bg-[#f3f3f1] p-1">
-          {[
-            ["all", "All"],
-            ["started", "In progress"],
-            ["completed", "Completed"]
-          ].map(([value, label]) => (
-            <button
-              key={value}
-              onClick={() => setFilter(value)}
-              className={`rounded-md px-3 py-1.5 text-[11px] transition ${
-                filter === value
-                  ? "bg-white font-medium text-[#37352f] shadow-sm"
-                  : "text-[#85847d] hover:text-[#37352f]"
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+        <span className="flex items-center gap-1.5">
+          <Timer className="h-3.5 w-3.5" />
+          {formatHours(session.duration)}
+        </span>
       </div>
 
-      {filtered.length ? (
-        <div className="space-y-3">
-          {filtered.map(item => (
-            <Card key={item._id} className="p-4 transition hover:border-[#d6d6d1]">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="flex min-w-0 items-start gap-3">
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[#f2f2ef] text-[#66645f]">
-                    <BookOpen size={18} />
-                  </div>
-
-                  <div className="min-w-0">
-                    <h4 className="text-[14px] font-semibold text-[#37352f]">
-                      {item.toolName || "Learning session"}
-                    </h4>
-
-                    <p className="mt-1 text-[11px] text-[#999891]">
-                      {formatDate(item.startDate)} – {formatDate(item.endDate)}
-                    </p>
-                  </div>
-                </div>
-
-                <Tag color={getStatusColor(item.status)}>
-                  {item.status === "completed" ? "Completed" : "In progress"}
-                </Tag>
-              </div>
-
-              {item.note && (
-                <div className="mt-4 rounded-lg bg-[#f8f8f6] p-3">
-                  <div className="mb-1 flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-wide text-[#999891]">
-                    <NotebookPen size={12} />
-                    Notes
-                  </div>
-                  <p className="whitespace-pre-wrap text-[12px] leading-5 text-[#65645e]">
-                    {item.note}
-                  </p>
-                </div>
-              )}
-
-              {item.completedAt && (
-                <p className="mt-3 flex items-center gap-1.5 text-[11px] text-[#418454]">
-                  <CheckCircle2 size={13} />
-                  Completed on {formatDate(String(item.completedAt).slice(0, 10))}
-                </p>
-              )}
-            </Card>
+      {session.tools?.length > 0 && (
+        <div className="mt-2 flex flex-wrap gap-1.5 pl-[22px]">
+          {session.tools.map((tool) => (
+            <Tag key={tool._id}>{tool.name}</Tag>
           ))}
         </div>
-      ) : (
-        <Card>
-          <EmptyState
-            message="No learning assignments found."
-            icon={GraduationCap}
-          />
-        </Card>
       )}
     </div>
   );
 }
 
-/* --------------------------------------------------
-   MAIN DASHBOARD
--------------------------------------------------- */
+function SessionList({ items = [] }) {
+  if (!items.length) {
+    return <EmptyState message="No scheduled sessions found." />;
+  }
 
-export default function TrainerDashboard() {
+  return (
+    <div className="divide-y divide-[rgba(55,53,47,0.09)]">
+      {items.map((session, index) => (
+        <SessionRow
+          key={`${session._id || session.batchId}-${session.date || session.startDate}-${index}`}
+          session={session}
+        />
+      ))}
+    </div>
+  );
+}
+
+// --------------------------------------------------
+// MAIN COMPONENT
+// --------------------------------------------------
+
+export default function TrainerDetail({ trainerId, onBack }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [search, setSearch] = useState("");
+  const [error, setError] = useState("");
   const [activeTab, setActiveTab] = useState("overview");
-  const [upcomingOpen, setUpcomingOpen] = useState(true);
+  const [workloadPeriod, setWorkloadPeriod] = useState("weekly");
 
-  const fetchDashboard = async () => {
+  const fetchTrainer = async () => {
     try {
       setLoading(true);
+      setError("");
 
+      // This is the endpoint used by the updated API.
       const response = await fetch("/api/trainer/dashboard", {
-        cache: "no-store"
+        cache: "no-store",
       });
 
       const result = await response.json();
 
       if (!response.ok || !result.success) {
-        throw new Error(result.message || "Unable to load dashboard");
+        throw new Error(
+          result.message || "Unable to fetch trainer dashboard"
+        );
       }
 
       setData(result);
-    } catch (error) {
-      toast.error(error.message || "Failed to load dashboard");
+    } catch (err) {
+      setError(err.message);
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchDashboard();
+    fetchTrainer();
   }, []);
 
-  const students = data?.students || [];
+  const summary = data?.summary || {};
+  const workload = data?.workload || {};
   const batches = data?.batches || [];
   const tools = data?.tools || [];
-  const learningSessions = data?.learningSessions || [];
-  const upcoming = data?.upcomingSessions || [];
+  const students = data?.students || [];
+  const upcomingSessions = data?.upcomingSessions || [];
   const todaySchedule = data?.todaySchedule || [];
   const dailySchedule = data?.dailySchedule || [];
-  const summary = data?.summary || {};
 
-  const filteredStudents = useMemo(() => {
-    const query = search.toLowerCase().trim();
+  const selectedWorkload =
+    workloadPeriod === "weekly"
+      ? workload.weekly
+      : workload.monthly;
 
-    if (!query) return students;
-
-    return students.filter(student =>
-      [
-        student.name,
-        student.email,
-        student.phone,
-        student.batchName,
-        student.courseName
-      ]
-        .join(" ")
-        .toLowerCase()
-        .includes(query)
+  const selectedDays = useMemo(() => {
+    return [...dailySchedule].sort((a, b) =>
+      (a.date || "").localeCompare(b.date || "")
     );
-  }, [students, search]);
+  }, [dailySchedule]);
 
-  const filteredBatches = useMemo(() => {
-    const query = search.toLowerCase().trim();
-
-    if (!query) return batches;
-
-    return batches.filter(batch =>
-      [
-        batch.name,
-        batch.course?.name,
-        ...(batch.tools || []).map(tool => tool.name)
-      ]
-        .join(" ")
-        .toLowerCase()
-        .includes(query)
+  const filteredUpcoming = useMemo(() => {
+    return [...upcomingSessions].sort((a, b) =>
+      (a.startDate || "").localeCompare(b.startDate || "")
     );
-  }, [batches, search]);
+  }, [upcomingSessions]);
 
-  const navigation = [
-    { id: "overview", label: "Overview", icon: LayoutDashboard },
-    { id: "batches", label: "My batches", icon: Layers, count: batches.length },
-    { id: "students", label: "Students", icon: Users, count: students.length },
-    { id: "tools", label: "Tools", icon: Wrench, count: tools.length },
-    { id: "learning", label: "Learning sessions", icon: BookOpen, count: learningSessions.length }
-  ];
-
-  const changeTab = id => {
-    setActiveTab(id);
-    setSearch("");
-  };
-
-  if (loading && !data) {
+  if (loading) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#fbfbfa]">
-        <div className="flex items-center gap-3 text-[13px] text-[#85847d]">
-          <RefreshCw size={16} className="animate-spin" />
-          Loading your workspace...
-        </div>
+      <div className="flex min-h-[300px] items-center justify-center">
+        <Loader2 className="h-5 w-5 animate-spin text-[#9b9a97]" />
       </div>
     );
   }
 
-  if (!data) {
+  if (error) {
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-[#fbfbfa]">
-        <p className="text-[14px] text-[#85847d]">Unable to load your dashboard.</p>
-        <button
-          onClick={fetchDashboard}
-          className="rounded-lg bg-[#37352f] px-4 py-2 text-[12px] text-white"
-        >
-          Try again
-        </button>
-      </div>
-    );
-  }
+      <div className="rounded-[4px] bg-[#fdebec] p-4 text-sm text-[#37352f]">
+        <div className="flex items-start gap-3">
+          <AlertCircle className="mt-0.5 h-5 w-5 text-[#e03e3e]" />
 
-  const pageTitle = navigation.find(item => item.id === activeTab)?.label || "Overview";
-
-  return (
-    <div className="min-h-screen bg-[#fbfbfa] font-sans text-[#37352f]">
-
-      {/* TOP HEADER */}
-
-      <header className="sticky top-0 z-30 border-b border-[#eaeae7] bg-white/95 backdrop-blur">
-        <div className="mx-auto flex h-14 max-w-[1600px] items-center justify-between px-4 sm:px-8 lg:px-10">
-          <div className="flex items-center gap-3">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#37352f] text-white">
-              <GraduationCap size={17} />
-            </div>
-
-            <div>
-              <p className="text-[13px] font-semibold">Trainer Workspace</p>
-              <p className="text-[9px] text-[#999891]">Training management</p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-3">
-            <div className="hidden items-center gap-2 text-[10px] text-[#85847d] sm:flex">
-              <span className="h-1.5 w-1.5 rounded-full bg-[#459b65]" />
-              Live dashboard
-            </div>
+          <div>
+            <p className="font-medium">{error}</p>
 
             <button
-              onClick={fetchDashboard}
-              disabled={loading}
-              className="flex items-center gap-2 rounded-lg border border-[#eaeae7] bg-white px-3 py-2 text-[11px] text-[#65645e] hover:bg-[#f5f5f3]"
+              onClick={fetchTrainer}
+              className="mt-3 rounded-[4px] border border-[rgba(55,53,47,0.16)] bg-white px-3 py-1 hover:bg-[rgba(55,53,47,0.06)]"
             >
-              <RefreshCw size={13} className={loading ? "animate-spin" : ""} />
-              <span className="hidden sm:inline">Refresh</span>
+              Retry
             </button>
-
-            <div className="flex h-8 w-8 items-center justify-center rounded-full bg-[#e8e7e2] text-[11px] font-semibold">
-              {getInitials(data.trainer?.name)}
-            </div>
           </div>
         </div>
-      </header>
+      </div>
+    );
+  }
 
-      {/* FULL WIDTH MAIN */}
+  if (!data) return null;
 
-      <main className="mx-auto max-w-[1600px] px-4 pb-16 pt-6 sm:px-8 lg:px-10">
+  const trainer = data.trainer || {};
 
-        {/* BREADCRUMB */}
+  const tabs = [
+    "overview",
+    "workload",
+    "batches",
+    "students",
+    "tools",
+    "schedule",
+    "attendance",
+  ];
 
-        <div className="mb-6 flex items-center gap-2 text-[11px] text-[#999891]">
-          <span>Trainer Workspace</span>
-          <ChevronRight size={13} />
-          <span className="font-medium text-[#55544e]">{pageTitle}</span>
+  return (
+    <div className="space-y-8 px-4 text-[#37352f] sm:px-8">
+      {/* TOP BAR */}
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-1 text-sm text-[#787774]">
+          {onBack && (
+            <IconButton onClick={onBack} label="Back">
+              <ArrowLeft className="h-4 w-4" />
+            </IconButton>
+          )}
+
+          <span>Trainers</span>
+          <span className="text-[#9b9a97]">/</span>
+          <span className="text-[#37352f]">
+            {trainer.name || "Trainer"}
+          </span>
         </div>
 
-        {/* WELCOME */}
+        <IconButton onClick={fetchTrainer} label="Refresh">
+          <RefreshCw className="h-4 w-4" />
+          Refresh
+        </IconButton>
+      </div>
 
-        <div className="mb-7 flex flex-wrap items-end justify-between gap-4">
-          <div>
-            <p className="mb-2 text-[11px] text-[#999891]">
-              {new Date().toLocaleDateString("en-IN", {
-                weekday: "long",
-                day: "numeric",
-                month: "long",
-                year: "numeric"
-              })}
+      {/* TITLE */}
+      <div>
+        <h1 className="text-3xl font-bold leading-tight text-[#37352f] sm:text-4xl">
+          {trainer.name || "Trainer Dashboard"}
+        </h1>
+
+        <p className="mt-1 text-sm text-[#787774]">
+          Trainer details, scheduled workload and teaching activity
+        </p>
+
+        {trainer.email && (
+          <p className="mt-1 text-xs text-[#999891]">
+            {trainer.email}
+          </p>
+        )}
+      </div>
+
+      {/* TODAY STATUS */}
+      <div className="flex gap-3 rounded-[4px] bg-[#edf3ec] p-4">
+        <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-[#448361]" />
+
+        <div className="text-sm">
+          <p className="font-medium">
+            Trainer dashboard
+          </p>
+
+          <p className="mt-0.5 text-[#787774]">
+            Showing scheduled teaching activity based on assigned batches.
+          </p>
+
+          <p className="mt-1 text-xs text-[#9b9a97]">
+            {data.timezone || "Asia/Kolkata"} · {data.periods?.today || ""}
+          </p>
+        </div>
+      </div>
+
+      {/* NAVIGATION */}
+      <div className="-mt-3 overflow-x-auto border-b border-[rgba(55,53,47,0.09)]">
+        <div className="flex min-w-max gap-1">
+          {tabs.map((tab) => (
+            <button
+              key={tab}
+              onClick={() => setActiveTab(tab)}
+              className={`-mb-px border-b-2 px-3 py-2 text-sm capitalize transition-colors ${
+                activeTab === tab
+                  ? "border-[#37352f] font-medium text-[#37352f]"
+                  : "border-transparent text-[#787774] hover:bg-[rgba(55,53,47,0.06)]"
+              }`}
+            >
+              {tab}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* OVERVIEW */}
+      {activeTab === "overview" && (
+        <div className="space-y-8">
+          <section>
+            <SectionTitle>Teaching summary</SectionTitle>
+
+            <StatRow cols="sm:grid-cols-5">
+              <Stat
+                label="Today's hours"
+                value={formatHours(summary.todayHours)}
+                icon={Clock}
+              />
+
+              <Stat
+                label="Weekly hours"
+                value={formatHours(summary.weeklyHours)}
+                icon={CalendarDays}
+              />
+
+              <Stat
+                label="Monthly hours"
+                value={formatHours(summary.monthlyHours)}
+                icon={BarChart3}
+              />
+
+              <Stat
+                label="Total batches"
+                value={summary.totalBatches}
+                icon={BookOpen}
+              />
+
+              <Stat
+                label="Students"
+                value={summary.totalStudents}
+                icon={Users}
+              />
+            </StatRow>
+
+            <p className="mt-2 text-[11px] text-[#9b9a97]">
+              Scheduled teaching time. Overlapping sessions are counted only once in total workload.
             </p>
+          </section>
 
-            <h1 className="text-[26px] font-semibold tracking-tight sm:text-[32px]">
-              {activeTab === "overview"
-                ? `Good day, ${data.trainer?.name?.split(" ")[0] || "Trainer"}`
-                : pageTitle}
-            </h1>
+          <section>
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+              <SectionTitle>Teaching workload</SectionTitle>
 
-            <p className="mt-1 text-[12px] text-[#85847d]">
-              {activeTab === "overview"
-                ? "Here's what's happening in your training workspace."
-                : `Manage and review your ${pageTitle.toLowerCase()}.`}
-            </p>
-          </div>
-        </div>
-
-        {/* HORIZONTAL NAVIGATION */}
-
-        <div className="mb-8 flex gap-1 overflow-x-auto border-b border-[#eaeae7]">
-          {navigation.map(item => {
-            const Icon = item.icon;
-
-            return (
-              <button
-                key={item.id}
-                onClick={() => changeTab(item.id)}
-                className={`-mb-px flex shrink-0 items-center gap-2 border-b-2 px-4 py-3 text-[12px] transition ${
-                  activeTab === item.id
-                    ? "border-[#37352f] font-semibold text-[#37352f]"
-                    : "border-transparent text-[#85847d] hover:text-[#37352f]"
-                }`}
-              >
-                <Icon size={15} />
-                {item.label}
-                {item.count !== undefined && (
-                  <span className="text-[10px] text-[#aaa9a2]">{item.count}</span>
-                )}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* OVERVIEW */}
-
-        {activeTab === "overview" && (
-          <div className="space-y-8">
-
-            {/* KPI CARDS */}
-
-            <section>
-              <SectionTitle
-                title="Workspace overview"
-                subtitle="Your current training performance"
-              />
-
-              <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-                <StatCard
-                  icon={Layers}
-                  label="Assigned batches"
-                  value={summary.totalBatches || 0}
-                  note={`${summary.activeBatches || 0} active batches`}
-                  accent="gray"
-                />
-
-                <StatCard
-                  icon={Users}
-                  label="Total students"
-                  value={summary.totalStudents || 0}
-                  note="Across your assigned batches"
-                  accent="blue"
-                />
-
-                <StatCard
-                  icon={Clock}
-                  label="Teaching hours"
-                  value={formatHours(summary.weeklyHours)}
-                  note="Scheduled this week"
-                  accent="green"
-                />
-
-                <StatCard
-                  icon={BookOpen}
-                  label="Learning sessions"
-                  value={learningSessions.length}
-                  note={`${summary.completedLearningSessions || 0} completed`}
-                  accent="purple"
-                />
-              </div>
-            </section>
-
-            {/* CHARTS */}
-
-            <section>
-              <SectionTitle
-                title="Activity analytics"
-                subtitle="Understand your teaching workload"
-              />
-
-              <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-                <WeeklyChart schedule={dailySchedule} />
-                <ToolChart tools={data.toolWorkload || []} />
-              </div>
-            </section>
-
-            {/* WORKLOAD */}
-
-            <section>
-              <SectionTitle
-                title="Workload summary"
-                subtitle="Scheduled teaching hours"
-              />
-
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                {[
-                  {
-                    title: "Today",
-                    value: summary.todayHours,
-                    classes: summary.todayClasses,
-                    accent: "bg-[#f1f1ef]"
-                  },
-                  {
-                    title: "This week",
-                    value: summary.weeklyHours,
-                    classes: summary.weeklyClasses,
-                    accent: "bg-[#eaf1fc]"
-                  },
-                  {
-                    title: "This month",
-                    value: summary.monthlyHours,
-                    classes: summary.monthlyClasses,
-                    accent: "bg-[#e8f3e9]"
-                  }
-                ].map(item => (
-                  <Card key={item.title} className="p-4">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[12px] text-[#85847d]">{item.title}</span>
-                      <span className={`rounded-md p-2 ${item.accent}`}>
-                        <Clock size={15} />
-                      </span>
-                    </div>
-                    <p className="mt-4 text-[24px] font-semibold">
-                      {formatHours(item.value)}
-                    </p>
-                    <p className="mt-1 text-[11px] text-[#999891]">
-                      {item.classes || 0} scheduled sessions / batch days
-                    </p>
-                  </Card>
+              <div className="flex rounded-[4px] bg-[#f1f1ef] p-1">
+                {["weekly", "monthly"].map((period) => (
+                  <button
+                    key={period}
+                    onClick={() => setWorkloadPeriod(period)}
+                    className={`rounded-[3px] px-3 py-1.5 text-[11px] capitalize ${
+                      workloadPeriod === period
+                        ? "bg-white font-semibold text-[#37352f] shadow-sm"
+                        : "text-[#85847d]"
+                    }`}
+                  >
+                    {period}
+                  </button>
                 ))}
               </div>
-            </section>
-
-            {/* TODAY + UPCOMING */}
-
-            <section className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-
-              <Card className="p-5">
-                <SectionTitle
-                  title="Today's schedule"
-                  subtitle={formatDate(data.periods?.today)}
-                  action={<CalendarDays size={17} className="text-[#aaa9a2]" />}
-                />
-
-                {todaySchedule.length ? (
-                  <div className="space-y-1">
-                    {todaySchedule.map((item, index) => (
-                      <div
-                        key={`${item.batchId}-${item.date}-${index}`}
-                        className="flex gap-3 rounded-lg p-3 transition hover:bg-[#f8f8f6]"
-                      >
-                        <div className="w-[75px] shrink-0">
-                          <p className="text-[12px] font-medium">
-                            {formatTime(item.startTime)}
-                          </p>
-                          <p className="mt-1 text-[10px] text-[#999891]">
-                            {formatTime(item.endTime)}
-                          </p>
-                        </div>
-
-                        <div className="min-w-0 flex-1 border-l border-[#eaeae7] pl-3">
-                          <p className="truncate text-[12px] font-semibold">
-                            {item.batchName}
-                          </p>
-                          <div className="mt-2 flex flex-wrap gap-1">
-                            {(item.tools || []).map((tool, i) => (
-                              <Tag key={tool._id || i} color="blue">
-                                {tool.shortName || tool.name}
-                              </Tag>
-                            ))}
-                          </div>
-                        </div>
-
-                        <span className="whitespace-nowrap text-[10px] text-[#999891]">
-                          {formatHours(item.duration)}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <EmptyState
-                    message="No classes scheduled for today."
-                    icon={CalendarCheck}
-                  />
-                )}
-              </Card>
-
-              <Card className="p-5">
-                <button
-                  onClick={() => setUpcomingOpen(!upcomingOpen)}
-                  className="flex w-full items-center justify-between text-left"
-                >
-                  <div>
-                    <h3 className="text-[14px] font-semibold">Upcoming sessions</h3>
-                    <p className="mt-1 text-[11px] text-[#999891]">
-                      Your next scheduled classes
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Tag>{upcoming.length} sessions</Tag>
-                    {upcomingOpen ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
-                  </div>
-                </button>
-
-                {upcomingOpen && (
-                  <div className="mt-4 divide-y divide-[#f0f0ed]">
-                    {upcoming.length ? (
-                      upcoming.slice(0, 6).map((item, index) => (
-                        <div key={item._id || index} className="py-3 first:pt-0">
-                          <div className="flex items-center justify-between gap-3">
-                            <p className="truncate text-[12px] font-semibold">
-                              {item.batchName}
-                            </p>
-                            <Tag color="blue">
-                              {item.tool?.shortName || item.tool?.name || "Training"}
-                            </Tag>
-                          </div>
-                          <p className="mt-2 flex items-center gap-2 text-[10px] text-[#999891]">
-                            <CalendarDays size={12} />
-                            {formatDate(item.startDate)}
-                            <span>·</span>
-                            <Clock size={12} />
-                            {formatTime(item.startTime)}
-                          </p>
-                        </div>
-                      ))
-                    ) : (
-                      <EmptyState message="No upcoming sessions." icon={CalendarDays} />
-                    )}
-                  </div>
-                )}
-              </Card>
-            </section>
-
-            {/* LEARNING PROGRESS */}
-
-            <section>
-              <SectionTitle
-                title="Learning progress"
-                subtitle="Your assigned development activities"
-                action={
-                  <button
-                    onClick={() => changeTab("learning")}
-                    className="flex items-center gap-1 text-[11px] font-medium text-[#77766f] hover:text-[#37352f]"
-                  >
-                    View all <ArrowUpRight size={13} />
-                  </button>
-                }
-              />
-
-              <LearningSessions sessions={learningSessions.slice(0, 3)} />
-            </section>
-
-            {/* CONFLICTS */}
-
-            {data.conflicts?.length > 0 && (
-              <Card className="border-[#f2d7d4] bg-[#fffafa] p-4">
-                <div className="flex items-start gap-3">
-                  <AlertTriangle className="mt-0.5 text-[#c75a4e]" size={18} />
-                  <div>
-                    <h3 className="text-[13px] font-semibold text-[#a4443b]">
-                      Schedule conflicts detected
-                    </h3>
-                    {data.conflicts.map((conflict, index) => (
-                      <p key={index} className="mt-1 text-[11px] text-[#8c615b]">
-                        {conflict.batchNames?.join(" and ")} overlap on {formatDate(conflict.date)}.
-                      </p>
-                    ))}
-                  </div>
-                </div>
-              </Card>
-            )}
-          </div>
-        )}
-
-        {/* BATCHES */}
-
-        {activeTab === "batches" && (
-          <div>
-            <SectionTitle
-              title="My batches"
-              subtitle={`${batches.length} assigned batches`}
-            />
-
-            <div className="mb-4 flex max-w-md items-center gap-2 rounded-lg border border-[#eaeae7] bg-white px-3 py-2">
-              <Search size={15} className="text-[#aaa9a2]" />
-              <input
-                value={search}
-                onChange={e => setSearch(e.target.value)}
-                placeholder="Search batches, courses or tools..."
-                className="w-full bg-transparent text-[12px] outline-none placeholder:text-[#aaa9a2]"
-              />
             </div>
 
-            {filteredBatches.length ? (
-              <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-                {filteredBatches.map(batch => {
-                  const batchStudents = students.filter(
-                    student => student.batchId === String(batch._id)
-                  );
+            <div className="grid gap-4 md:grid-cols-2">
+              <WorkloadCard
+                title="Weekly workload"
+                workload={workload.weekly}
+              />
 
-                  return (
-                    <Card key={batch._id} className="p-5 transition hover:border-[#d5d5cf]">
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="flex min-w-0 items-center gap-3">
-                          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[#f1f1ef]">
-                            <Layers size={18} className="text-[#65645e]" />
-                          </div>
-                          <div className="min-w-0">
-                            <h3 className="truncate text-[14px] font-semibold">
-                              {batch.name}
-                            </h3>
-                            <p className="mt-1 text-[11px] text-[#999891]">
-                              {batch.course?.name || "No course assigned"}
-                            </p>
-                          </div>
-                        </div>
+              <WorkloadCard
+                title="Monthly workload"
+                workload={workload.monthly}
+              />
+            </div>
+          </section>
 
-                        <Tag color={getStatusColor(batch.status)}>
-                          {batch.status || "Active"}
-                        </Tag>
-                      </div>
+          <section>
+            <SectionTitle>Upcoming sessions</SectionTitle>
 
-                      <div className="mt-5 grid grid-cols-3 gap-3 border-y border-[#f0f0ed] py-4">
-                        <div>
-                          <p className="text-[19px] font-semibold">
-                            {batchStudents.length}
-                          </p>
-                          <p className="text-[10px] text-[#999891]">Students</p>
-                        </div>
-                        <div>
-                          <p className="text-[19px] font-semibold">
-                            {batch.sessionCount || 0}
-                          </p>
-                          <p className="text-[10px] text-[#999891]">Sessions</p>
-                        </div>
-                        <div>
-                          <p className="text-[19px] font-semibold">
-                            {formatHours(batch.scheduledHours)}
-                          </p>
-                          <p className="text-[10px] text-[#999891]">Hours</p>
-                        </div>
-                      </div>
+            <SessionList items={filteredUpcoming.slice(0, 5)} />
+          </section>
 
-                      <div className="mt-4">
-                        <p className="mb-2 text-[10px] font-medium uppercase tracking-wide text-[#aaa9a2]">
-                          Assigned tools
-                        </p>
-                        <div className="flex flex-wrap gap-1.5">
-                          {batch.tools?.length ? batch.tools.map((tool, i) => (
-                            <Tag key={tool._id || i} color="blue">
-                              {tool.shortName || tool.name}
-                            </Tag>
-                          )) : (
-                            <span className="text-[11px] text-[#aaa9a2]">No tools assigned</span>
-                          )}
-                        </div>
-                      </div>
+          <section>
+            <SectionTitle>Today's schedule</SectionTitle>
 
-                      <div className="mt-4 flex items-center justify-between text-[11px] text-[#999891]">
-                        <span>Started {formatDate(batch.startingDate)}</span>
-                        <span>
-                          {formatTime(batch.startingTime)} – {formatTime(batch.endingTime)}
-                        </span>
-                      </div>
-                    </Card>
-                  );
-                })}
+            <SessionList items={todaySchedule} />
+          </section>
+
+          <section>
+            <SectionTitle>Trainer tools</SectionTitle>
+
+            {tools.length ? (
+              <div className="flex flex-wrap gap-1.5">
+                {tools.map((tool) => (
+                  <Tag key={tool._id}>
+                    {tool.name}
+                  </Tag>
+                ))}
               </div>
             ) : (
-              <Card>
-                <EmptyState message="No batches found." icon={Layers} />
-              </Card>
+              <EmptyState message="No tools assigned." />
             )}
-          </div>
-        )}
+          </section>
+        </div>
+      )}
 
-        {/* STUDENTS */}
-
-        {activeTab === "students" && (
+      {/* WORKLOAD */}
+      {activeTab === "workload" && (
+        <div className="space-y-6">
           <div>
-            <SectionTitle
-              title="Students database"
-              subtitle={`${students.length} students across your batches`}
-            />
+            <SectionTitle>Scheduled teaching workload</SectionTitle>
 
-            <div className="mb-4 flex max-w-md items-center gap-2 rounded-lg border border-[#eaeae7] bg-white px-3 py-2">
-              <Search size={15} className="text-[#aaa9a2]" />
-              <input
-                value={search}
-                onChange={e => setSearch(e.target.value)}
-                placeholder="Search by student, phone, batch..."
-                className="w-full bg-transparent text-[12px] outline-none placeholder:text-[#aaa9a2]"
-              />
-            </div>
+            <p className="text-[12px] text-[#999891]">
+              Weekly and monthly hours are calculated from scheduled batch timings, not attendance.
+            </p>
+          </div>
 
-            <Card className="overflow-hidden">
-              {filteredStudents.length ? (
-                <div className="overflow-x-auto">
-                  <table className="w-full min-w-[720px] text-left">
-                    <thead className="bg-[#f8f8f6]">
-                      <tr className="text-[10px] font-medium uppercase tracking-wide text-[#999891]">
-                        <th className="px-4 py-3">Student</th>
-                        <th className="px-4 py-3">Contact</th>
-                        <th className="px-4 py-3">Batch</th>
-                        <th className="px-4 py-3">Course</th>
-                        <th className="px-4 py-3">Payment</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#f0f0ed]">
-                      {filteredStudents.map((student, index) => (
-                        <tr
-                          key={`${student.studentId}-${student.batchId}-${index}`}
-                          className="transition hover:bg-[#fafaf9]"
-                        >
-                          <td className="px-4 py-3">
-                            <div className="flex items-center gap-3">
-                              <div className="flex h-8 w-8 items-center justify-center rounded-full bg-[#eeede9] text-[10px] font-semibold">
-                                {getInitials(student.name)}
-                              </div>
-                              <div>
-                                <p className="text-[12px] font-medium">{student.name}</p>
-                                <p className="mt-0.5 text-[10px] text-[#999891]">
-                                  {student.email || "No email"}
-                                </p>
-                              </div>
-                            </div>
-                          </td>
-                          <td className="px-4 py-3 text-[11px] text-[#77766f]">
-                            {student.phone || "N/A"}
-                          </td>
-                          <td className="px-4 py-3 text-[11px]">
-                            {student.batchName}
-                          </td>
-                          <td className="px-4 py-3 text-[11px] text-[#77766f]">
-                            {student.courseName}
-                          </td>
-                          <td className="px-4 py-3">
-                            <Tag color={getStatusColor(student.paymentStatus)}>
-                              {student.paymentStatus || "N/A"}
-                            </Tag>
-                          </td>
-                        </tr>
+          <div className="flex rounded-[4px] bg-[#f1f1ef] p-1">
+            <button
+              onClick={() => setWorkloadPeriod("weekly")}
+              className={`flex-1 rounded-[3px] px-3 py-2 text-sm ${
+                workloadPeriod === "weekly"
+                  ? "bg-white font-semibold shadow-sm"
+                  : "text-[#85847d]"
+              }`}
+            >
+              Weekly
+            </button>
+
+            <button
+              onClick={() => setWorkloadPeriod("monthly")}
+              className={`flex-1 rounded-[3px] px-3 py-2 text-sm ${
+                workloadPeriod === "monthly"
+                  ? "bg-white font-semibold shadow-sm"
+                  : "text-[#85847d]"
+              }`}
+            >
+              Monthly
+            </button>
+          </div>
+
+          <WorkloadCard
+            title={
+              workloadPeriod === "weekly"
+                ? "Weekly workload"
+                : "Monthly workload"
+            }
+            workload={selectedWorkload}
+          />
+
+          <DailyWorkload workload={selectedWorkload} />
+        </div>
+      )}
+
+      {/* BATCHES */}
+      {activeTab === "batches" && (
+        <section>
+          <SectionTitle count={batches.length}>
+            Assigned batches
+          </SectionTitle>
+
+          {batches.length ? (
+            <div className="grid gap-3 md:grid-cols-2">
+              {batches.map((batch) => (
+                <Card key={batch._id} className="p-4">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <BookOpen className="h-4 w-4 text-[#9b9a97]" />
+
+                    <span className="font-semibold text-[14px]">
+                      {batch.name}
+                    </span>
+
+                    <Tag
+                      color={batch.isWeekEndBatch ? "orange" : "blue"}
+                    >
+                      {batch.isWeekEndBatch ? "Weekend" : "Weekday"}
+                    </Tag>
+                  </div>
+
+                  <p className="mt-2 text-[12px] text-[#787774]">
+                    {batch.course?.name || "Course"}
+                  </p>
+
+                  <div className="mt-3 flex flex-wrap gap-1.5">
+                    <Tag>
+                      {formatTime(batch.startingTime)} –{" "}
+                      {formatTime(batch.endingTime)}
+                    </Tag>
+
+                    <Tag>{batch.sessionCount || 0} sessions</Tag>
+
+                    <Tag>
+                      {batch.upcomingSessionCount || 0} upcoming
+                    </Tag>
+                  </div>
+
+                  <div className="mt-4 grid grid-cols-2 gap-3 border-t border-[rgba(55,53,47,0.09)] pt-3">
+                    <div>
+                      <p className="text-[11px] text-[#999891]">
+                        Scheduled hours
+                      </p>
+
+                      <p className="mt-1 font-semibold">
+                        {formatHours(batch.scheduledHours)}
+                      </p>
+                    </div>
+
+                    <div>
+                      <p className="text-[11px] text-[#999891]">
+                        Starting date
+                      </p>
+
+                      <p className="mt-1 text-[12px] font-medium">
+                        {formatDate(batch.startingDate)}
+                      </p>
+                    </div>
+                  </div>
+
+                  {batch.tools?.length > 0 && (
+                    <div className="mt-3 flex flex-wrap gap-1.5">
+                      {batch.tools.map((tool) => (
+                        <Tag key={tool._id}>
+                          {tool.name}
+                        </Tag>
                       ))}
-                    </tbody>
-                  </table>
-                </div>
-              ) : (
-                <EmptyState message="No students match your search." icon={Users} />
-              )}
-            </Card>
-          </div>
-        )}
+                    </div>
+                  )}
 
-        {/* TOOLS */}
+                  {batch.nextSession && (
+                    <div className="mt-3 rounded-[4px] bg-[#f7f7f5] p-3">
+                      <p className="text-[10px] uppercase tracking-wide text-[#999891]">
+                        Next scheduled session
+                      </p>
 
-        {activeTab === "tools" && (
-          <div>
-            <SectionTitle
-              title="My tools"
-              subtitle={`${tools.length} assigned tools`}
-            />
+                      <p className="mt-1 text-[12px] font-medium">
+                        {formatDate(batch.nextSession.startDate)}
+                      </p>
+                    </div>
+                  )}
+                </Card>
+              ))}
+            </div>
+          ) : (
+            <EmptyState message="No assigned batches found." />
+          )}
+        </section>
+      )}
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
-              {(data.toolWorkload || []).length ? (
-                data.toolWorkload.map(tool => (
-                  <Card key={tool._id} className="p-5 transition hover:border-[#d5d5cf]">
-                    <div className="flex items-center gap-3">
-                      <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-[#f1f1ef]">
-                        <Wrench size={18} className="text-[#65645e]" />
+      {/* STUDENTS */}
+      {activeTab === "students" && (
+        <section>
+          <SectionTitle count={students.length}>
+            Assigned students
+          </SectionTitle>
+
+          {students.length ? (
+            <Card className="overflow-hidden">
+              <div className="divide-y divide-[rgba(55,53,47,0.09)]">
+                {students.map((student, index) => (
+                  <div
+                    key={`${student.studentId}-${student.batchId}-${index}`}
+                    className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+                  >
+                    <div className="flex min-w-0 items-center gap-3">
+                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#f1f1ef] text-[#65645e]">
+                        <Users size={16} />
                       </div>
+
                       <div className="min-w-0">
-                        <h3 className="truncate text-[13px] font-semibold">{tool.name}</h3>
-                        <p className="text-[10px] text-[#999891]">
+                        <p className="truncate text-[13px] font-medium">
+                          {student.name || "Student"}
+                        </p>
+
+                        <p className="mt-0.5 truncate text-[11px] text-[#999891]">
+                          {student.email || student.phone || "No contact details"}
+                        </p>
+
+                        <p className="mt-1 text-[11px] text-[#787774]">
+                          {student.batchName}
+                        </p>
+                      </div>
+                    </div>
+
+                    <Tag color="gray">
+                      {student.leadStatus || "N/A"}
+                    </Tag>
+                  </div>
+                ))}
+              </div>
+            </Card>
+          ) : (
+            <EmptyState message="No assigned students found." />
+          )}
+        </section>
+      )}
+
+      {/* TOOLS */}
+      {activeTab === "tools" && (
+        <section>
+          <SectionTitle count={tools.length}>
+            Assigned tools
+          </SectionTitle>
+
+          {tools.length ? (
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {tools.map((tool) => {
+                const statsForTool = (data.toolWorkload || []).find(
+                  (item) => String(item._id) === String(tool._id)
+                );
+
+                return (
+                  <Card key={tool._id} className="p-4">
+                    <div className="flex items-center gap-3">
+                      <div className="rounded-lg bg-[#f1f1ef] p-2 text-[#65645e]">
+                        <Wrench size={17} />
+                      </div>
+
+                      <div>
+                        <p className="text-[13px] font-semibold">
+                          {tool.name}
+                        </p>
+
+                        <p className="text-[11px] text-[#999891]">
                           {tool.shortName || "Assigned tool"}
                         </p>
                       </div>
                     </div>
 
-                    <div className="mt-5 grid grid-cols-3 gap-2 border-t border-[#f0f0ed] pt-4">
+                    <div className="mt-4 grid grid-cols-2 gap-3 border-t border-[rgba(55,53,47,0.09)] pt-3">
                       <div>
-                        <p className="text-[19px] font-semibold">{tool.batchCount || 0}</p>
-                        <p className="text-[10px] text-[#999891]">Batches</p>
-                      </div>
-                      <div>
-                        <p className="text-[19px] font-semibold">{tool.sessionCount || 0}</p>
-                        <p className="text-[10px] text-[#999891]">Sessions</p>
-                      </div>
-                      <div>
-                        <p className="text-[19px] font-semibold">
-                          {formatHours(tool.scheduledHours)}
+                        <p className="text-[11px] text-[#999891]">
+                          Sessions
                         </p>
-                        <p className="text-[10px] text-[#999891]">Hours</p>
+
+                        <p className="mt-1 font-semibold">
+                          {statsForTool?.sessionCount || 0}
+                        </p>
+                      </div>
+
+                      <div>
+                        <p className="text-[11px] text-[#999891]">
+                          Scheduled hours
+                        </p>
+
+                        <p className="mt-1 font-semibold">
+                          {formatHours(statsForTool?.scheduledHours)}
+                        </p>
                       </div>
                     </div>
                   </Card>
-                ))
-              ) : (
-                <div className="col-span-full">
-                  <Card>
-                    <EmptyState message="No tools assigned yet." icon={Wrench} />
-                  </Card>
-                </div>
-              )}
+                );
+              })}
             </div>
-          </div>
-        )}
+          ) : (
+            <EmptyState message="No tools assigned." />
+          )}
+        </section>
+      )}
 
-        {/* LEARNING SESSIONS */}
+      {/* SCHEDULE */}
+      {activeTab === "schedule" && (
+        <section>
+          <SectionTitle count={selectedDays.length}>
+            Scheduled teaching calendar
+          </SectionTitle>
 
-        {activeTab === "learning" && (
-          <div>
-            <SectionTitle
-              title="Learning sessions"
-              subtitle="Track your assigned learning activities and progress"
-            />
+          <p className="mb-4 text-[12px] text-[#999891]">
+            All scheduled teaching dates and assigned batches.
+          </p>
 
-            <LearningSessions sessions={learningSessions} />
-          </div>
-        )}
+          {selectedDays.length ? (
+            <Card className="overflow-hidden">
+              <div className="divide-y divide-[rgba(55,53,47,0.09)]">
+                {selectedDays.map((day, index) => (
+                  <div
+                    key={`${day.date}-${day.batchId}-${index}`}
+                    className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+                  >
+                    <div>
+                      <p className="text-[13px] font-medium">
+                        {day.batchName}
+                      </p>
 
-        {/* FOOTER */}
+                      <p className="mt-1 text-[11px] text-[#999891]">
+                        {formatDate(day.date)}
+                      </p>
 
-        <footer className="mt-12 flex flex-wrap items-center justify-between gap-2 border-t border-[#eaeae7] py-5 text-[10px] text-[#aaa9a2]">
-          <span>Trainer Workspace</span>
-          <span>
-            Last refreshed: {data.generatedAt
-              ? new Date(data.generatedAt).toLocaleTimeString("en-IN", {
-                  hour: "2-digit",
-                  minute: "2-digit"
-                })
-              : "—"}
-          </span>
-        </footer>
-      </main>
+                      <p className="mt-1 text-[11px] text-[#787774]">
+                        {formatTime(day.startTime)} –{" "}
+                        {formatTime(day.endTime)}
+                      </p>
+                    </div>
+
+                    <div className="text-right">
+                      <p className="text-[13px] font-semibold">
+                        {formatHours(day.duration)}
+                      </p>
+
+                      <Tag
+                        color={
+                          day.isWeekEndBatch ? "orange" : "blue"
+                        }
+                      >
+                        {day.isWeekEndBatch ? "Weekend" : "Weekday"}
+                      </Tag>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </Card>
+          ) : (
+            <EmptyState message="No scheduled teaching dates found." />
+          )}
+        </section>
+      )}
+
+      {/* ATTENDANCE */}
+      {activeTab === "attendance" && (
+        <EmptyState message="Attendance is not included in this scheduled-workload API response." />
+      )}
     </div>
   );
 }

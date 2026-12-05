@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useRouter, usePathname, useSearchParams } from "next/navigation";
 import {
   Plus, X, Loader2, Pencil, Trash2, Search, CalendarDays,
   Users, Wrench, BookOpen, CircleDot, Check, Clock2, User, Tag, Table2, LayoutList, Download,
@@ -57,6 +58,7 @@ const EMPTY_FORM = {
   endingTime: "",
   status: "upcoming",
   batchType: "regular",
+  isWeekEndBatch: false,
 };
 
 const STATUS_OPTIONS = [
@@ -70,6 +72,14 @@ const BATCH_TYPE_OPTIONS = [
   { value: "regular", label: "Regular" },
   { value: "special", label: "Special" },
 ];
+
+// Allowed values for filters that live in the URL (?status=, ?type=, ?weekend=)
+const VALID_STATUS_FILTERS = ["all", ...STATUS_OPTIONS.map((s) => s.value)];
+const VALID_TYPE_FILTERS = ["all", "regular", "special"];
+const VALID_WEEKEND_FILTERS = ["all", "weekend", "weekday"];
+
+// Unknown / missing URL values fall back to "all"
+const pickParam = (value, allowed) => (allowed.includes(value) ? value : "all");
 
 // Missing / unknown type always falls back to "regular"
 const normalizeBatchType = (value) =>
@@ -285,12 +295,21 @@ function TabButton({ label, count, selected, onClick }) {
 
 /* ---------- main component ---------- */
 
+/**
+ * NOTE: this component uses useSearchParams(), so the page that renders it
+ * must wrap it in <Suspense>, e.g.
+ *   <Suspense fallback={null}><BatchManager session={session} /></Suspense>
+ */
 export default function BatchManager({ session }) {
   const isTrainerManager = session?.user?.role === "trainerManager";
   const isTrainer = session?.user?.role === "trainer";
   const trainerId = String(session?.user?.id || "");
   const canManageBatches =
     !isTrainer && session?.user?.role !== "placemenCell";
+
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
 
   const [batches, setBatches] = useState([]);
   const [courses, setCourses] = useState([]);
@@ -305,9 +324,38 @@ export default function BatchManager({ session }) {
   const [editingId, setEditingId] = useState(null);
   const [form, setForm] = useState(EMPTY_FORM);
 
-  const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState("all");
-  const [typeFilter, setTypeFilter] = useState("all"); // "all" | "regular" | "special"
+  // Filters are initialised from the URL: ?q= ?status= ?type= ?weekend=
+  const [search, setSearch] = useState(searchParams.get("q") || "");
+  const [statusFilter, setStatusFilter] = useState(() =>
+    pickParam(searchParams.get("status"), VALID_STATUS_FILTERS)
+  );
+  const [typeFilter, setTypeFilter] = useState(() =>
+    pickParam(searchParams.get("type"), VALID_TYPE_FILTERS)
+  ); // "all" | "regular" | "special"
+  const [weekendFilter, setWeekendFilter] = useState(() =>
+    pickParam(searchParams.get("weekend"), VALID_WEEKEND_FILTERS)
+  ); // "all" | "weekend" | "weekday"
+
+  // Write the filters back to the URL (search is debounced, other params are kept).
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      const params = new URLSearchParams(searchParams.toString());
+      const sync = (key, value) => {
+        if (value && value !== "all") params.set(key, value);
+        else params.delete(key);
+      };
+      sync("q", search.trim());
+      sync("status", statusFilter);
+      sync("type", typeFilter);
+      sync("weekend", weekendFilter);
+
+      const next = params.toString();
+      if (next === searchParams.toString()) return;
+      router.replace(next ? `${pathname}?${next}` : pathname, { scroll: false });
+    }, 300);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [search, statusFilter, typeFilter, weekendFilter]);
 
   // Persist each user's preferred batch view without causing an initial overwrite.
   const viewStorageKey = `batch-manager-view:${session?.user?.id || session?.user?.role || "default"}`;
@@ -339,7 +387,7 @@ export default function BatchManager({ session }) {
       observer?.disconnect();
       window.removeEventListener("resize", updateWidth);
     };
-  }, [viewMode, batches.length, search, statusFilter, typeFilter]);
+  }, [viewMode, batches.length, search, statusFilter, typeFilter, weekendFilter]);
 
   const syncTableScroll = (source) => {
     const tableViewport = tableViewportRef.current;
@@ -442,6 +490,8 @@ export default function BatchManager({ session }) {
       special: batches.filter(
         (b) => normalizeBatchType(b.batchType) === "special"
       ).length,
+      weekend: batches.filter((b) => b.isWeekEndBatch === true).length,
+      weekday: batches.filter((b) => b.isWeekEndBatch !== true).length,
     }),
     [batches]
   );
@@ -464,6 +514,13 @@ export default function BatchManager({ session }) {
       const matchesType =
         typeFilter === "all" ||
         normalizeBatchType(batch.batchType) === typeFilter;
+
+      // Older batches without the field count as weekday batches.
+      const matchesWeekend =
+        weekendFilter === "all" ||
+        (weekendFilter === "weekend"
+          ? batch.isWeekEndBatch === true
+          : batch.isWeekEndBatch !== true);
 
       // This completion filter applies ONLY to trainer accounts.
       // A batch stays visible while at least one of this trainer's assigned
@@ -529,6 +586,7 @@ export default function BatchManager({ session }) {
         matchesSearch &&
         matchesStatus &&
         matchesType &&
+        matchesWeekend &&
         hasIncompleteAssignedTools
       );
     });
@@ -539,6 +597,7 @@ export default function BatchManager({ session }) {
     search,
     statusFilter,
     typeFilter,
+    weekendFilter,
     isTrainer,
     trainerId,
   ]);
@@ -582,6 +641,7 @@ export default function BatchManager({ session }) {
           batch.startingTime ? formatTime(batch.startingTime) : "",
           batch.endingTime ? formatTime(batch.endingTime) : "",
         ].filter(Boolean).join(" - "),
+        "Weekend Batch": batch.isWeekEndBatch === true ? "Yes" : "No",
       }));
 
       const worksheet = XLSX.utils.json_to_sheet(rows, {
@@ -595,6 +655,7 @@ export default function BatchManager({ session }) {
           "Due Fee",
           "Batch Start Date",
           "Batch Timing",
+          "Weekend Batch",
         ],
       });
 
@@ -608,6 +669,7 @@ export default function BatchManager({ session }) {
         { wch: 16 },
         { wch: 18 },
         { wch: 24 },
+        { wch: 16 },
       ];
 
       // Format fee columns as Indian rupee values in Excel.
@@ -646,6 +708,7 @@ export default function BatchManager({ session }) {
       courseId: courses[0]?._id || "",
       // Pre-select the type tab the user is currently viewing
       batchType: typeFilter === "special" ? "special" : "regular",
+      isWeekEndBatch: weekendFilter === "weekend",
       tools: [],
       trainers: [],
       toolTrainerAssignments: {},
@@ -674,6 +737,7 @@ export default function BatchManager({ session }) {
       endingTime: batch.endingTime || "",
       status: batch.status || "upcoming",
       batchType: normalizeBatchType(batch.batchType),
+      isWeekEndBatch: batch.isWeekEndBatch === true,
     });
     setShowModal(true);
   };
@@ -794,6 +858,7 @@ export default function BatchManager({ session }) {
             endingTime: form.endingTime,
             status: form.status,
             batchType: normalizeBatchType(form.batchType),
+            isWeekEndBatch: Boolean(form.isWeekEndBatch),
           }),
         }
       );
@@ -880,7 +945,16 @@ export default function BatchManager({ session }) {
     ["special", "Special Batch", counts.special],
   ];
 
-  const isFiltered = search || statusFilter !== "all" || typeFilter !== "all";
+  const weekendTabs = [
+    ["weekend", "Weekend", counts.weekend],
+    ["weekday", "Weekday", counts.weekday],
+  ];
+
+  const isFiltered =
+    search ||
+    statusFilter !== "all" ||
+    typeFilter !== "all" ||
+    weekendFilter !== "all";
 
   return (
     <div className="w-full text-[#37352F]">
@@ -927,6 +1001,26 @@ export default function BatchManager({ session }) {
                 count={count}
                 selected={selected}
                 onClick={() => setTypeFilter(selected ? "all" : key)}
+              />
+            );
+          })}
+
+          {/* Divider */}
+          <span
+            className="mx-1.5 -mb-px h-4 w-px self-center bg-[#E3E2E0]"
+            aria-hidden="true"
+          />
+
+          {/* Weekend / weekday tabs (click again to clear) */}
+          {weekendTabs.map(([key, label, count]) => {
+            const selected = weekendFilter === key;
+            return (
+              <TabButton
+                key={key}
+                label={label}
+                count={count}
+                selected={selected}
+                onClick={() => setWeekendFilter(selected ? "all" : key)}
               />
             );
           })}
@@ -1089,6 +1183,9 @@ export default function BatchManager({ session }) {
                         <div className="flex flex-wrap items-center gap-1.5">
                           <Pill className={course ? tagColor(course._id) : "bg-[#F1F1EF] text-[#787774]"}>{course?.name || "Course unavailable"}</Pill>
                           <Pill className={batchTypeStyles[rowType]}>{rowType === "special" ? "Special" : "Regular"}</Pill>
+                          {batch.isWeekEndBatch === true && (
+                            <Pill className="bg-[#E8DEEE] text-[#412454]">Weekend</Pill>
+                          )}
                         </div>
                       </td>
                       <td className="min-w-[220px] px-3 py-3">
@@ -1259,6 +1356,9 @@ export default function BatchManager({ session }) {
                         <Pill className={batchTypeStyles[typeKey]}>
                           {typeKey === "special" ? "Special" : "Regular"}
                         </Pill>
+                        {batch.isWeekEndBatch === true && (
+                          <Pill className="bg-[#E8DEEE] text-[#412454]">Weekend</Pill>
+                        )}
                       </div>
                     </div>
 
@@ -1355,19 +1455,19 @@ export default function BatchManager({ session }) {
                     <Pill className="bg-[#DBEDDB] text-[#1C3829]">New {batch.newStudentCount || 0}</Pill>
                     <Pill className="bg-[#FDECC8] text-[#402C1B]">Old {batch.oldStudentCount || 0}</Pill>
                   </div>
-                 {!isTrainer && !isTrainerManager && (
-  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
-    <span className="text-[#787774]">
-      Fees: <strong className="text-[#37372F]">{formatMoney(batch.financials?.totalFees)}</strong>
-    </span>
-    <span className="text-[#1C8B50]">
-      Paid: <strong>{formatMoney(batch.financials?.totalPaid)}</strong>
-    </span>
-    <span className="text-[#C4554D]">
-      Due: <strong>{formatMoney(batch.financials?.totalBalance)}</strong>
-    </span>
-  </div>
-)}
+                  {!isTrainer && !isTrainerManager && (
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+                      <span className="text-[#787774]">
+                        Fees: <strong className="text-[#37372F]">{formatMoney(batch.financials?.totalFees)}</strong>
+                      </span>
+                      <span className="text-[#1C8B50]">
+                        Paid: <strong>{formatMoney(batch.financials?.totalPaid)}</strong>
+                      </span>
+                      <span className="text-[#C4554D]">
+                        Due: <strong>{formatMoney(batch.financials?.totalBalance)}</strong>
+                      </span>
+                    </div>
+                  )}
                 </div>
 
                 {/* Tools: completed, ongoing, upcoming, not scheduled */}
@@ -1591,6 +1691,29 @@ export default function BatchManager({ session }) {
                         </option>
                       ))}
                     </select>
+                  </Property>
+
+                  <Property
+                    icon={CalendarDays}
+                    label="Weekend batch"
+                    hint="Classes run on weekends."
+                  >
+                    <label className="flex cursor-pointer items-center gap-2 px-2 py-1.5 text-sm text-[#37352F]">
+                      <input
+                        type="checkbox"
+                        checked={form.isWeekEndBatch}
+                        onChange={(e) =>
+                          setForm((p) => ({
+                            ...p,
+                            isWeekEndBatch: e.target.checked,
+                          }))
+                        }
+                        className="h-4 w-4 accent-[#2383E2]"
+                      />
+                      {form.isWeekEndBatch
+                        ? "Yes, weekend batch"
+                        : "No, regular weekdays"}
+                    </label>
                   </Property>
 
                   <Property
