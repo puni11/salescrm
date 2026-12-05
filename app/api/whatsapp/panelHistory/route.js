@@ -63,6 +63,25 @@ const extractList = (result) => {
   return { list: [], meta: {} };
 };
 
+// Extract counsellor name from assignedTo
+const getCounsellorName = (lead) => {
+  const assignedTo = lead?.assignedTo;
+
+  if (!assignedTo) return null;
+
+  if (typeof assignedTo === "string") {
+    return assignedTo;
+  }
+
+  return (
+    assignedTo.name ||
+    assignedTo.fullName ||
+    assignedTo.counsellorName ||
+    assignedTo.username ||
+    null
+  );
+};
+
 const formatUser = (item) => {
   const contact = item.contact || {};
 
@@ -108,7 +127,34 @@ const formatUser = (item) => {
     lastChatTime: item.last_chat_time || null,
 
     createdAt: item.created_at || null,
+
+    // Added counsellor name
+    counsellorName: null,
   };
+};
+
+// ----------------------------------
+// Build phone -> counsellor mapping
+// ----------------------------------
+
+const buildCounsellorMap = (leads) => {
+  const map = new Map();
+
+  for (const lead of leads) {
+    const phone = normalizePhone(
+      lead.phone10 || lead.phone
+    );
+
+    if (!phone) continue;
+
+    const counsellorName = getCounsellorName(lead);
+
+    if (counsellorName) {
+      map.set(phone, counsellorName);
+    }
+  }
+
+  return map;
 };
 
 // ----------------------------------
@@ -238,15 +284,16 @@ export async function GET(request) {
     // 4. Database
     const client = await clientPromise;
     const db = client.db("sales");
+    const leadsCollection = db.collection("dm");
 
-    // 5. Get assigned lead phone numbers
+    // 5. Get assigned leads and counsellor mapping
     let assignedPhoneNumbers = null;
+    let counsellorNameByPhone = new Map();
 
     if (isCounsellor) {
       const counsellorObjectId = new ObjectId(userId);
 
-      const assignedLeads = await db
-        .collection("dm")
+      const assignedLeads = await leadsCollection
         .find(
           {
             "assignedTo._id": counsellorObjectId,
@@ -255,6 +302,7 @@ export async function GET(request) {
             projection: {
               phone: 1,
               phone10: 1,
+              assignedTo: 1,
             },
           }
         )
@@ -271,6 +319,10 @@ export async function GET(request) {
           assignedPhoneNumbers.add(phone);
         }
       }
+
+      counsellorNameByPhone = buildCounsellorMap(
+        assignedLeads
+      );
 
       if (assignedPhoneNumbers.size === 0) {
         return NextResponse.json({
@@ -395,7 +447,7 @@ export async function GET(request) {
 
       const formatted = extracted.list.map(formatUser);
 
-      // Filter counsellor conversations
+      // 8. Filter counsellor conversations
       if (isCounsellor) {
         const filtered = formatted.filter((contact) => {
           const phone = normalizePhone(contact.mobile);
@@ -432,10 +484,68 @@ export async function GET(request) {
       currentFetchPage++;
     }
 
-    // 8. Limit returned conversations
+    // 9. Limit returned conversations
     users = users.slice(0, targetCount);
 
-    // 9. Pagination metadata
+    // ----------------------------------
+    // 10. Attach counsellorName
+    // ----------------------------------
+
+    if (isAdmin && users.length > 0) {
+      // Get all phones from current WhatsApp page
+      const phoneNumbers = [
+        ...new Set(
+          users
+            .map((user) => normalizePhone(user.mobile))
+            .filter(Boolean)
+        ),
+      ];
+
+      if (phoneNumbers.length > 0) {
+        const matchedLeads = await leadsCollection
+          .find(
+            {
+              $or: [
+                {
+                  phone10: {
+                    $in: phoneNumbers,
+                  },
+                },
+                {
+                  phone: {
+                    $in: phoneNumbers,
+                  },
+                },
+              ],
+            },
+            {
+              projection: {
+                phone: 1,
+                phone10: 1,
+                assignedTo: 1,
+              },
+            }
+          )
+          .toArray();
+
+        counsellorNameByPhone = buildCounsellorMap(
+          matchedLeads
+        );
+      }
+    }
+
+    // Attach counsellorName for admin and counsellor
+    users = users.map((user) => {
+      const phone = normalizePhone(user.mobile);
+
+      return {
+        ...user,
+        counsellorName:
+          counsellorNameByPhone.get(phone) || null,
+      };
+    });
+
+    // 11. Pagination metadata
     const hasMore = currentFetchPage < lastPage;
 
     return NextResponse.json({

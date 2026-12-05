@@ -15,7 +15,10 @@ import {
   Video,
   FileText,
   Mic,
+  UserRound,
+  MessageCircle,
 } from "lucide-react";
+import { fetchCounsellors } from "@/lib/helper/helper";
 
 const PER_PAGE = 50;
 
@@ -49,14 +52,15 @@ const formatShortDate = (iso) =>
     month: "short",
   });
 
+// Soft background + readable text colour pairs for avatars
 const AVATAR_COLORS = [
-  "#DFE5E7",
-  "#D9E8F5",
-  "#E3F1DF",
-  "#F5E6D3",
-  "#EBDDF2",
-  "#F7DDE0",
-  "#D8F0EC",
+  { bg: "#D9E8F5", fg: "#1F4E79" },
+  { bg: "#DCF1E1", fg: "#1E5B32" },
+  { bg: "#F8E4CC", fg: "#7A4A12" },
+  { bg: "#E9DDF5", fg: "#53317E" },
+  { bg: "#F9DCE1", fg: "#8A2A3C" },
+  { bg: "#D5F0EA", fg: "#12594C" },
+  { bg: "#EEE9D2", fg: "#5E5420" },
 ];
 
 const getAvatarColor = (name = "") => {
@@ -122,15 +126,15 @@ const getStatusIcon = (contact) => {
   const status = String(contact.messageStatus || "").toLowerCase();
 
   if (status === "read") {
-    return <CheckCheck size={16} className="shrink-0 text-[#53BDEB]" />;
+    return <CheckCheck size={15} className="shrink-0 text-[#53BDEB]" />;
   }
 
   if (status === "delivered") {
-    return <CheckCheck size={16} className="shrink-0 text-[#8696A0]" />;
+    return <CheckCheck size={15} className="shrink-0 text-[#8696A0]" />;
   }
 
   if (status === "sent") {
-    return <Check size={16} className="shrink-0 text-[#8696A0]" />;
+    return <Check size={15} className="shrink-0 text-[#8696A0]" />;
   }
 
   return null;
@@ -151,7 +155,7 @@ const renderPreview = (contact) => {
   if (media) {
     return (
       <span className="inline-flex items-center gap-1">
-        <media.Icon size={14} className="shrink-0" />
+        <media.Icon size={13} className="shrink-0" />
         {media.label}
       </span>
     );
@@ -174,6 +178,10 @@ export default function WhatsAppSidebar({ selectedContact, onSelectContact }) {
   const [toDate, setToDate] = useState("");
   const [showDateFilter, setShowDateFilter] = useState(false);
   const [filter, setFilter] = useState("all"); // all | unread (client-side)
+  const [counsellorFilter, setCounsellorFilter] = useState("all"); // all | unassigned | counsellor name (client-side)
+  const [showCounsellorFilter, setShowCounsellorFilter] = useState(false);
+  const [counsellors, setCounsellors] = useState([]);
+  const [, setCounsellorsLoading] = useState(false);
 
   // Pagination
   const [page, setPage] = useState(1);
@@ -423,10 +431,51 @@ export default function WhatsAppSidebar({ selectedContact, onSelectContact }) {
   // 6. Unread filter (client-side only; search and dates are server-side)
   // ----------------------------------
 
+  // Counsellor list for the filter (same helper the Leads page uses)
+  useEffect(() => {
+    try {
+      fetchCounsellors(setCounsellors, setCounsellorsLoading);
+    } catch (err) {
+      console.error("Unable to load counsellors:", err);
+    }
+  }, []);
+
+  // Fetched counsellors plus any names already seen in the loaded chats
+  const counsellorOptions = [
+    ...new Set(
+      [
+        ...counsellors.map((item) => item?.name),
+        ...contacts.map((item) => item.counsellorName),
+      ]
+        .map((name) => String(name || "").trim())
+        .filter(Boolean)
+    ),
+  ].sort((a, b) => a.localeCompare(b));
+
+  const hasCounsellorFilter = counsellorFilter !== "all";
+
+  const matchesCounsellor = (contact) => {
+    if (counsellorFilter === "all") return true;
+    const name = String(contact.counsellorName || "").trim();
+    if (counsellorFilter === "unassigned") return !name;
+    return name.toLowerCase() === counsellorFilter.toLowerCase();
+  };
+
+  const counsellorFiltered = contacts.filter(matchesCounsellor);
+
+  const unreadChats = counsellorFiltered.filter(
+    (contact) => contact.unreadCount > 0
+  );
+
   const visibleContacts =
-    filter === "unread"
-      ? contacts.filter((contact) => contact.unreadCount > 0)
-      : contacts;
+    filter === "unread" ? unreadChats : counsellorFiltered;
+
+  const counsellorLabel =
+    counsellorFilter === "all"
+      ? "Counsellor"
+      : counsellorFilter === "unassigned"
+      ? "Not assigned"
+      : counsellorFilter;
 
   // ----------------------------------
   // 7. Actions
@@ -451,7 +500,9 @@ export default function WhatsAppSidebar({ selectedContact, onSelectContact }) {
     setSearch("");
     setDebouncedSearch("");
     clearDates();
+    setCounsellorFilter("all");
     setShowDateFilter(false);
+    setShowCounsellorFilter(false);
   };
 
   const dateLabel = (() => {
@@ -467,11 +518,6 @@ export default function WhatsAppSidebar({ selectedContact, onSelectContact }) {
 
   const hasDates = Boolean(fromDate || toDate);
 
-  const chipBase =
-    "flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[13px] transition";
-  const chipActive = "bg-[#D9FDD3] text-[#0A332C]";
-  const chipIdle = "bg-[#F0F2F5] text-[#54656F] hover:bg-[#E6E8EA]";
-
   // ----------------------------------
   // 8. UI
   // ----------------------------------
@@ -481,21 +527,50 @@ export default function WhatsAppSidebar({ selectedContact, onSelectContact }) {
       ref={sidebarRef}
       className="flex h-full min-h-0 w-full flex-col bg-white"
     >
-      {/* Header */}
-      <div className="px-4 pb-2 pt-4">
-        <h2 className="text-[22px] font-bold tracking-tight text-[#111B21]">
-          Chats
-        </h2>
+      {/* ===== Header ===== */}
+      <div className=" px-4 pb-3 pt-4">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2.5">
+            <span className="flex h-9 w-9 items-center p-2 justify-center rounded-full bg-[#25D366] text-white shadow-[0_2px_6px_rgba(37,211,102,.35)]">
+           
+<svg width="800px" height="800px" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+<path d="M16.3157 15.5611L16.9496 14.2002C17.0736 13.934 16.9617 13.6209 16.6928 13.4815L15.7537 12.9948C15.5214 12.8744 14.6252 12.4743 14.3833 12.5746L13.0091 13.3349L12.7334 13.1722C12.1405 12.8169 11.3796 12.3564 10.8319 11.8472C10.608 11.639 10.5787 11.3162 10.7188 11.0497L11.1768 10.1784C11.2588 9.99259 10.8198 9.04045 10.5134 8.44999C10.3648 8.16364 10.0593 8 9.72355 8L9.00396 8C8.34678 8 7.72187 8.28317 7.28471 8.77386C7.18886 8.88144 7.10635 8.97356 7.05707 9.02757C7.02839 9.059 7.00426 9.09411 6.98632 9.13269V9.13269C6.67141 9.80981 6.56917 10.5852 6.86243 11.2719C7.98128 13.8921 10.671 15.7533 13.8212 16.6786C14.5199 16.8838 16.0195 16.197 16.3157 15.5611Z" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M3 12C3 7.02944 7.02944 3 12 3C16.9706 3 21 7.02944 21 12C21 16.9706 16.9706 21 12 21C10.5124 21 9.10904 20.6391 7.8728 20C7.10187 19.6015 4.12089 21.5948 3.5 21C2.88698 20.4128 4.6319 17.2397 4.20404 16.5C3.43827 15.1762 3 13.6393 3 12Z" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
+            </span>
+            <div className="leading-tight">
+              <h2 className="text-[19px] font-bold tracking-tight text-[#111B21]">
+                Grras Chats
+              </h2>
+              <p className="text-[11px] text-[#667781]">
+                {initialLoading
+                  ? "Loading conversations…"
+                  : unreadChats.length > 0
+                  ? `${unreadChats.length} unread`
+                  : "All caught up"}
+              </p>
+            </div>
+          </div>
+
+          <button
+            onClick={retry}
+            disabled={loading}
+            aria-label="Refresh chats"
+            className="flex h-9 w-9 items-center justify-center rounded-full text-[#54656F] transition hover:bg-white hover:shadow-sm disabled:opacity-50"
+          >
+            <RefreshCw size={16} className={loading ? "animate-spin" : ""} />
+          </button>
+        </div>
 
         {/* Search */}
-        <div className="mt-3 flex h-[35px] items-center gap-3 rounded-lg bg-[#F0F2F5] px-3 transition focus-within:ring-2 focus-within:ring-[#25D366]/40">
+        <div className="mt-3.5 flex h-10 items-center gap-2.5 rounded-xl bg-white px-3 shadow-[0_0_0_1px_#E4E8EA] transition focus-within:shadow-[0_0_0_2px_#25D366]">
           {loading && hasActiveFilters ? (
             <Loader2
               size={16}
               className="shrink-0 animate-spin text-[#25D366]"
             />
           ) : (
-            <Search size={16} className="shrink-0 text-[#54656F]" />
+            <Search size={16} className="shrink-0 text-[#8696A0]" />
           )}
 
           <input
@@ -503,42 +578,60 @@ export default function WhatsAppSidebar({ selectedContact, onSelectContact }) {
             onChange={(e) => setSearch(e.target.value)}
             maxLength={100}
             placeholder="Search name or number"
-            className="w-full bg-transparent text-[14px] text-[#111B21] outline-none placeholder:text-[#667781]"
+            className="w-full bg-transparent text-[14px] text-[#111B21] outline-none placeholder:text-[#8696A0]"
           />
 
           {search && (
             <button
               onClick={() => setSearch("")}
-              className="text-[#54656F] hover:text-[#111B21]"
+              className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#E9EDEF] text-[#54656F] hover:bg-[#DDE2E5]"
               aria-label="Clear search"
             >
-              <X size={16} />
+              <X size={12} />
             </button>
           )}
         </div>
 
-        {/* Filter chips */}
-        <div className="mt-3 flex items-center gap-2">
-          <button
-            onClick={() => setFilter("all")}
-            className={`${chipBase} ${filter === "all" ? chipActive : chipIdle}`}
-          >
-            All
-          </button>
+        {/* Segmented filter + date chip */}
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <div className="flex rounded-full bg-[#EEF1F2] p-0.5">
+            <button
+              onClick={() => setFilter("all")}
+              className={`rounded-full px-3.5 py-1 text-[13px] transition ${
+                filter === "all"
+                  ? "bg-white font-semibold text-[#111B21] shadow-sm"
+                  : "text-[#667781] hover:text-[#111B21]"
+              }`}
+            >
+              All
+            </button>
+
+            <button
+              onClick={() => setFilter("unread")}
+              className={`flex items-center gap-1.5 rounded-full px-3.5 py-1 text-[13px] transition ${
+                filter === "unread"
+                  ? "bg-white font-semibold text-[#111B21] shadow-sm"
+                  : "text-[#667781] hover:text-[#111B21]"
+              }`}
+            >
+              Unread
+              {unreadChats.length > 0 && (
+                <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-[#25D366] px-1 text-[10px] font-semibold text-white">
+                  {unreadChats.length > 99 ? "99+" : unreadChats.length}
+                </span>
+              )}
+            </button>
+          </div>
 
           <button
-            onClick={() => setFilter("unread")}
-            className={`${chipBase} ${
-              filter === "unread" ? chipActive : chipIdle
-            }`}
-          >
-            Unread
-          </button>
-
-          <button
-            onClick={() => setShowDateFilter((prev) => !prev)}
-            className={`${chipBase} ${
-              hasDates || showDateFilter ? chipActive : chipIdle
+            onClick={() => {
+              setShowDateFilter((prev) => !prev);
+              setShowCounsellorFilter(false);
+            }}
+            className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[13px] transition ${
+              hasDates || showDateFilter
+                ? "bg-[#DDF7E3] font-medium text-[#0B5D3B]"
+                : "bg-[#EEF1F2] text-[#54656F] hover:bg-[#E4E8EA]"
             }`}
           >
             <CalendarDays size={14} />
@@ -548,17 +641,75 @@ export default function WhatsAppSidebar({ selectedContact, onSelectContact }) {
           {hasDates && (
             <button
               onClick={clearDates}
-              className="flex h-7 w-7 items-center justify-center rounded-full text-[#54656F] hover:bg-[#F0F2F5]"
+              className="flex h-7 w-7 items-center justify-center rounded-full text-[#54656F] hover:bg-[#EEF1F2]"
               aria-label="Clear dates"
+            >
+              <X size={15} />
+            </button>
+          )}
+
+          <button
+            onClick={() => {
+              setShowCounsellorFilter((prev) => !prev);
+              setShowDateFilter(false);
+            }}
+            className={`flex max-w-[170px] items-center gap-1.5 rounded-full px-3 py-1.5 text-[13px] transition ${
+              hasCounsellorFilter || showCounsellorFilter
+                ? "bg-[#DDF7E3] font-medium text-[#0B5D3B]"
+                : "bg-[#EEF1F2] text-[#54656F] hover:bg-[#E4E8EA]"
+            }`}
+          >
+            <UserRound size={14} className="shrink-0" />
+            <span className="truncate">{counsellorLabel}</span>
+          </button>
+
+          {hasCounsellorFilter && (
+            <button
+              onClick={() => setCounsellorFilter("all")}
+              className="flex h-7 w-7 items-center justify-center rounded-full text-[#54656F] hover:bg-[#EEF1F2]"
+              aria-label="Clear counsellor filter"
             >
               <X size={15} />
             </button>
           )}
         </div>
 
+        {/* Counsellor filter panel */}
+        {showCounsellorFilter && (
+          <div className="mt-3 rounded-2xl border border-[#E4E8EA] bg-white p-2 shadow-[0_8px_24px_rgba(17,27,33,.08)]">
+            <div className="max-h-56 overflow-y-auto">
+              {[
+                { value: "all", label: "All counsellors" },
+                { value: "unassigned", label: "Not assigned" },
+                ...counsellorOptions.map((name) => ({ value: name, label: name })),
+              ].map((option) => {
+                const active = counsellorFilter === option.value;
+
+                return (
+                  <button
+                    key={option.value}
+                    onClick={() => {
+                      setCounsellorFilter(option.value);
+                      setShowCounsellorFilter(false);
+                    }}
+                    className={`flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-[13px] transition ${
+                      active
+                        ? "bg-[#E7F7EE] font-medium text-[#0B5D3B]"
+                        : "text-[#111B21] hover:bg-[#F5F7F7]"
+                    }`}
+                  >
+                    <span className="truncate">{option.label}</span>
+                    {active && <Check size={14} className="shrink-0 text-[#25D366]" />}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {/* Date filter panel */}
         {showDateFilter && (
-          <div className="mt-3 rounded-xl border border-[#E9EDEF] bg-white p-3 shadow-sm">
+          <div className="mt-3 rounded-2xl border border-[#E4E8EA] bg-white p-3.5 shadow-[0_8px_24px_rgba(17,27,33,.08)]">
             <div className="flex flex-wrap gap-2">
               {PRESETS.map((preset) => {
                 const [from, to] = preset.range();
@@ -569,7 +720,9 @@ export default function WhatsAppSidebar({ selectedContact, onSelectContact }) {
                     key={preset.label}
                     onClick={() => applyPreset(preset)}
                     className={`rounded-full px-3 py-1 text-[12px] transition ${
-                      isActive ? chipActive : chipIdle
+                      isActive
+                        ? "bg-[#25D366] font-medium text-white"
+                        : "bg-[#EEF1F2] text-[#54656F] hover:bg-[#E4E8EA]"
                     }`}
                   >
                     {preset.label}
@@ -588,7 +741,7 @@ export default function WhatsAppSidebar({ selectedContact, onSelectContact }) {
                   value={fromDate}
                   max={toDate || undefined}
                   onChange={(e) => setFromDate(e.target.value)}
-                  className="h-9 w-full rounded-lg bg-[#F0F2F5] px-2 text-[13px] text-[#111B21] outline-none focus:ring-2 focus:ring-[#25D366]/40"
+                  className="h-9 w-full rounded-lg bg-[#F5F6F6] px-2 text-[13px] text-[#111B21] outline-none focus:bg-white focus:ring-2 focus:ring-[#25D366]/50"
                 />
               </label>
 
@@ -601,7 +754,7 @@ export default function WhatsAppSidebar({ selectedContact, onSelectContact }) {
                   value={toDate}
                   min={fromDate || undefined}
                   onChange={(e) => setToDate(e.target.value)}
-                  className="h-9 w-full rounded-lg bg-[#F0F2F5] px-2 text-[13px] text-[#111B21] outline-none focus:ring-2 focus:ring-[#25D366]/40"
+                  className="h-9 w-full rounded-lg bg-[#F5F6F6] px-2 text-[13px] text-[#111B21] outline-none focus:bg-white focus:ring-2 focus:ring-[#25D366]/50"
                 />
               </label>
             </div>
@@ -610,7 +763,7 @@ export default function WhatsAppSidebar({ selectedContact, onSelectContact }) {
               {hasDates && (
                 <button
                   onClick={clearDates}
-                  className="rounded-full px-3 py-1.5 text-[13px] text-[#54656F] hover:bg-[#F0F2F5]"
+                  className="rounded-full px-3 py-1.5 text-[13px] text-[#54656F] hover:bg-[#EEF1F2]"
                 >
                   Clear
                 </button>
@@ -618,7 +771,7 @@ export default function WhatsAppSidebar({ selectedContact, onSelectContact }) {
 
               <button
                 onClick={() => setShowDateFilter(false)}
-                className="rounded-full bg-[#25D366] px-4 py-1.5 text-[13px] font-medium text-white hover:bg-[#1FBE5C]"
+                className="rounded-full bg-[#111B21] px-4 py-1.5 text-[13px] font-medium text-white hover:bg-black"
               >
                 Done
               </button>
@@ -628,37 +781,42 @@ export default function WhatsAppSidebar({ selectedContact, onSelectContact }) {
       </div>
 
       {/* Active filter summary */}
-      {hasActiveFilters && !initialLoading && !error && (
-        <div className="flex items-center justify-between px-4 pb-2 text-[12px] text-[#667781]">
+      {(hasActiveFilters || hasCounsellorFilter) && !initialLoading && !error && (
+        <div className="mx-4 mb-2 flex items-center justify-between rounded-lg bg-[#F3FBF7] px-3 py-1.5 text-[12px] text-[#3B6B55]">
           <span className="truncate">
             {debouncedSearch ? `Results for "${debouncedSearch}"` : "Filtered"}
             {hasDates ? ` (${dateLabel})` : ""}
+            {hasCounsellorFilter ? ` · ${counsellorLabel}` : ""}
           </span>
 
           <button
             onClick={clearAllFilters}
-            className="ml-2 shrink-0 font-medium text-[#008069] hover:underline"
+            className="ml-2 shrink-0 font-semibold text-[#008069] hover:underline"
           >
             Clear all
           </button>
         </div>
       )}
 
-      {/* Contact List */}
-      <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto">
+      {/* ===== Contact List ===== */}
+      <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
         {/* Loading skeleton */}
         {initialLoading && (
           <div>
             {[1, 2, 3, 4, 5, 6, 7].map((item) => (
               <div
                 key={item}
-                className="flex animate-pulse items-center gap-3 px-4 py-3"
+                className="flex animate-pulse items-center gap-3 rounded-xl px-3 py-3"
               >
-                <div className="h-[49px] w-[49px] shrink-0 rounded-full bg-[#F0F2F5]" />
+                <div className="h-11 w-11 shrink-0 rounded-full bg-[#EEF1F2]" />
 
                 <div className="flex-1 space-y-2.5">
-                  <div className="h-3 w-1/2 rounded bg-[#F0F2F5]" />
-                  <div className="h-2.5 w-3/4 rounded bg-[#F5F6F6]" />
+                  <div className="flex justify-between">
+                    <div className="h-3 w-1/2 rounded bg-[#EEF1F2]" />
+                    <div className="h-2.5 w-10 rounded bg-[#F3F5F6]" />
+                  </div>
+                  <div className="h-4 w-24 rounded-full bg-[#F3F5F6]" />
+                  <div className="h-2.5 w-3/4 rounded bg-[#F3F5F6]" />
                 </div>
               </div>
             ))}
@@ -668,7 +826,11 @@ export default function WhatsAppSidebar({ selectedContact, onSelectContact }) {
         {/* Error */}
         {!initialLoading && error && (
           <div className="flex flex-col items-center px-6 py-12 text-center">
-            <p className="text-[14px] font-medium text-[#111B21]">
+            <span className="flex h-12 w-12 items-center justify-center rounded-full bg-[#FDECEC] text-[#D9534F]">
+              <X size={22} />
+            </span>
+
+            <p className="mt-3 text-[14px] font-semibold text-[#111B21]">
               Unable to load chats
             </p>
 
@@ -691,24 +853,26 @@ export default function WhatsAppSidebar({ selectedContact, onSelectContact }) {
           visibleContacts.length === 0 &&
           page >= lastPage && (
             <div className="flex flex-col items-center px-6 py-16 text-center">
-              <Inbox size={32} className="text-[#C4CCD0]" />
+              <span className="flex h-14 w-14 items-center justify-center rounded-full bg-[#EEF1F2] text-[#8696A0]">
+                <Inbox size={26} />
+              </span>
 
-              <p className="mt-3 text-[14px] font-medium text-[#111B21]">
+              <p className="mt-3 text-[14px] font-semibold text-[#111B21]">
                 No chats found
               </p>
 
               <p className="mt-1 text-[12px] text-[#667781]">
-                {hasActiveFilters
-                  ? "Try a different name, number or date range."
+                {hasActiveFilters || hasCounsellorFilter
+                  ? "Try a different name, number, date range or counsellor."
                   : filter === "unread"
                   ? "You have no unread chats."
                   : "New conversations will show up here."}
               </p>
 
-              {hasActiveFilters && (
+              {(hasActiveFilters || hasCounsellorFilter) && (
                 <button
                   onClick={clearAllFilters}
-                  className="mt-4 rounded-full bg-[#F0F2F5] px-4 py-2 text-[13px] text-[#54656F] hover:bg-[#E6E8EA]"
+                  className="mt-4 rounded-full bg-[#EEF1F2] px-4 py-2 text-[13px] text-[#54656F] hover:bg-[#E4E8EA]"
                 >
                   Clear filters
                 </button>
@@ -718,53 +882,67 @@ export default function WhatsAppSidebar({ selectedContact, onSelectContact }) {
 
         {/* Contacts */}
         {!initialLoading && !error && (
-          <div>
+          <div className="space-y-0.5">
             {visibleContacts.map((contact) => {
               const isSelected = selectedContact?.id === contact.id;
               const hasUnread = contact.unreadCount > 0;
+              const avatar = getAvatarColor(contact.name);
 
               return (
                 <button
                   key={contact.id}
                   onClick={() => onSelectContact?.(contact)}
-                  className={`flex w-full items-center gap-3 px-4 text-left transition ${
-                    isSelected ? "bg-[#F0F2F5]" : "hover:bg-[#F5F6F6]"
+                  className={`relative flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition ${
+                    isSelected
+                      ? "bg-[#E7F7EE]"
+                      : "hover:bg-[#F5F7F7]"
                   }`}
                 >
+                  {/* Selected accent */}
+                  {isSelected && (
+                    <span className="absolute left-0 top-2.5 h-[calc(100%-20px)] w-[3px] rounded-r-full bg-[#25D366]" />
+                  )}
+
                   {/* Avatar */}
                   <div
-                    className="flex h-[36px] w-[36px] shrink-0 items-center justify-center rounded-full text-[12px] font-medium text-[#41525D]"
-                    style={{ backgroundColor: getAvatarColor(contact.name) }}
+                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[14px] font-semibold"
+                    style={{ backgroundColor: avatar.bg, color: avatar.fg }}
                   >
                     {getInitials(contact.name)}
                   </div>
 
                   {/* Details */}
-                  <div className="min-w-0 flex-1 border-b border-[#F0F2F5] py-3">
+                  <div className="min-w-0 flex-1">
+                    {/* Name + time */}
                     <div className="flex items-center justify-between gap-2">
-                      <p className="truncate text-[14px] text-[#111B21]">
+                      <p
+                        className={`min-w-0 truncate text-[14px] text-[#111B21] ${
+                          hasUnread ? "font-bold" : "font-semibold"
+                        }`}
+                      >
                         {contact.name}
                       </p>
 
                       <span
-                        className={`shrink-0 text-[10px] ${
+                        className={`shrink-0 text-[11px] ${
                           hasUnread
-                            ? "font-medium text-[#1FA855]"
-                            : "text-[#667781]"
+                            ? "font-semibold text-[#1FA855]"
+                            : "text-[#8696A0]"
                         }`}
                       >
                         {getListTime(contact)}
                       </span>
                     </div>
 
+                    {/* Message preview + unread */}
                     <div className="mt-0.5 flex items-center justify-between gap-2">
                       <div className="flex min-w-0 items-center gap-1">
                         {getStatusIcon(contact)}
 
                         <p
-                          className={`truncate text-[12px] ${
+                          className={`truncate text-[13px] ${
                             hasUnread
-                              ? "text-[#111B21]"
+                              ? "font-medium text-[#111B21]"
                               : "text-[#667781]"
                           }`}
                         >
@@ -773,10 +951,26 @@ export default function WhatsAppSidebar({ selectedContact, onSelectContact }) {
                       </div>
 
                       {hasUnread && (
-                        <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-[#25D366] px-1.5 text-[12px] font-medium text-white">
+                        <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-[#25D366] px-1.5 text-[11px] font-semibold text-white">
                           {contact.unreadCount > 99 ? "99+" : contact.unreadCount}
                         </span>
                       )}
+                    </div>
+
+                    {/* Counsellor */}
+                    <div className="mt-1.5 flex min-w-0">
+                      <span
+                        className={`inline-flex max-w-full items-center gap-1 truncate rounded-full px-2 py-0.5 text-[10.5px] font-medium ${
+                          contact.counsellorName
+                            ? "bg-[#EEF1F2] text-[#54656F]"
+                            : "bg-[#FFF3E0] text-[#9A5B00]"
+                        }`}
+                      >
+                        <UserRound size={10} className="shrink-0" />
+                        <span className="truncate">
+                          {contact.counsellorName || "Not assigned"}
+                        </span>
+                      </span>
                     </div>
                   </div>
                 </button>

@@ -1051,33 +1051,30 @@ export default function App({ session }) {
 
   return (
     <div>
-       <div className="flex items-center gap-3 px-6 py-2">
-          <h1 className="text-[24px] font-bold leading-tight tracking-[-0.01em] sm:text-[24px]">
-            Leads Management
-          </h1>
-        </div>
-        <p className="mt-1 text-xs text-[#787774] px-6">
-          Manage and track your platform inquiries.
-        </p>
-        
-    <div className="flex min-h-screen bg-white text-[#37352F] mt-6">
-      
-      {/* ===== LEFT SIDEBAR: stats + targets (desktop) ===== */}
-      <aside className="sticky top-0 hidden h-screen w-[280px] shrink-0 overflow-y-auto  bg-white lg:block">
-       
+       <div className="flex items-center gap-3 px-0 sm:px-6 py-2">
+          <div className="flex flex-col sm:flex-row w-full gap-3 justify-between">
+  <div>
+    <h1 className="text-[24px] font-bold leading-tight tracking-[-0.01em]">
+      Leads Management
+    </h1>
 
-        
-          <TargetsPanel
-            month={achievementMonth}
-            setMonth={setAchievementMonth}
-            report={achievementReport}
-            loading={achievementLoading}
-            onRefresh={fetchAchievementReport}
-            expandedCounsellor={expandedCounsellor}
-            setExpandedCounsellor={setExpandedCounsellor}
-            formatINR={formatINR}
-          />
-      </aside>
+    <p className="mt-1 text-xs text-[#787774]">
+      Manage and track your platform inquiries.
+    </p>
+  </div>
+
+  <TargetsPanel
+    month={achievementMonth}
+    setMonth={setAchievementMonth}
+    report={achievementReport}
+    loading={achievementLoading}
+    onRefresh={fetchAchievementReport}
+    formatINR={formatINR}
+  />
+</div>
+</div>
+    <div className="flex min-h-screen bg-white text-[#37352F] mt-0">
+    
 
       {/* ===== MAIN CONTENT ===== */}
       <div className="min-w-0 flex-1 px-4 py-0 sm:px-8 lg:px-[12px]">
@@ -1085,16 +1082,14 @@ export default function App({ session }) {
      
        
     {stats && (
-          <div className="border-b border-[#E9E9E7] p-4">
-            <DashboardStats stats={stats} />
-          </div>
-        )}
-        {/* Stats on screens where the sidebar is hidden */}
-        {stats && (
-          <div className="mt-4 lg:hidden">
-            <DashboardStats stats={stats} />
-          </div>
-        )}
+  <div className="flex flex-col gap-3 border-b border-[#E9E9E7] p-4 xl:flex-row xl:items-stretch">
+    <div className="min-w-0 flex-1">
+      <DashboardStats stats={stats} />
+    </div>
+
+     
+  </div>
+)}
 
         {/* Status tabs + toolbar */}
         <div className="mt-5 flex flex-wrap items-center justify-between gap-2">

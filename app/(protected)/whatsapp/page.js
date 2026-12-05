@@ -27,9 +27,9 @@ function WhatsAppPageContent() {
   };
 
   return (
-    <div className="flex h-[calc(100vh-64px)] min-h-0 overflow-hidden rounded-xl border border-[#EAEAEA] bg-white">
+    <div className="flex h-[calc(100vh-64px)] min-h-0 overflow-hidden">
       {/* Sidebar */}
-      <aside className="flex h-full w-[380px] max-w-full shrink-0 flex-col border-r border-[#EAEAEA]">
+      <aside className="flex h-full w-[340px] max-w-full shrink-0 flex-col border-r border-[#EAEAEA]">
         <WhatsAppSidebar
           selectedContact={selectedContact}
           onSelectContact={handleSelectContact}
