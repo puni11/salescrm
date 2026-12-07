@@ -3,8 +3,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Home, ChevronRight, ChevronLeft, MessageSquare, Plus, RefreshCw, Search, Eye,
-  MoreHorizontal, X, Trash2, AlertTriangle, Video, FileText, ExternalLink, Phone,
+  MoreHorizontal, X, Trash2, AlertTriangle, Video, FileText, ExternalLink, Phone, Loader2, Check,
 } from "lucide-react";
+import Link from "next/link";
 
 /*
   Notion-style palette
@@ -162,16 +163,17 @@ function TemplatePreview({ template, onClose }) {
 
 /* ------------------------------ Delete ------------------------------ */
 
-function DeleteModal({ template, onClose }) {
+function DeleteModal({ template, busy, error, onClose, onConfirm }) {
   if (!template) return null;
+  const close = () => { if (!busy) onClose(); };
   return (
-    <div className="fixed inset-0 z-[110] flex items-end justify-center bg-[#37352F]/40 sm:items-center sm:p-4" onClick={onClose}>
+    <div className="fixed inset-0 z-[110] flex items-end justify-center bg-[#37352F]/40 sm:items-center sm:p-4" onClick={close}>
       <div className="w-full max-w-[440px] rounded-t-2xl bg-white p-5 shadow-[0_0_0_1px_rgba(55,53,47,.09),0_16px_48px_rgba(15,15,15,.2)] sm:rounded-xl" onClick={(e) => e.stopPropagation()}>
         <div className="mb-4 flex items-start gap-3">
           <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-[#FDEBEC] text-[#E03E3E]"><AlertTriangle size={18} /></span>
           <div>
             <h3 className="text-base font-semibold">Delete template</h3>
-            <p className="text-[13px] text-[#787774]">This can't be undone. The delete action will be connected later.</p>
+            <p className="text-[13px] text-[#787774]">This can't be undone. The template will be removed from WhatsApp.</p>
           </div>
         </div>
 
@@ -181,10 +183,19 @@ function DeleteModal({ template, onClose }) {
           <InfoRow label="WhatsApp ID" value={template.wa_id || "-"} />
         </div>
 
+        {error && (
+          <div className="mb-4 rounded-md bg-[#FDEBEC] px-3 py-2 text-[13px] text-[#5D1715]">{error}</div>
+        )}
+
         <div className="flex justify-end gap-2">
-          <button onClick={onClose} className={GHOST}>Cancel</button>
-          <button onClick={onClose} className="flex items-center gap-2 rounded-md bg-[#E03E3E] px-3.5 py-1.5 text-sm font-medium text-white hover:bg-[#C9302C]">
-            <Trash2 size={14} /> Close
+          <button onClick={close} disabled={busy} className={GHOST}>Cancel</button>
+          <button
+            onClick={onConfirm}
+            disabled={busy}
+            className="flex items-center gap-2 rounded-md bg-[#E03E3E] px-3.5 py-1.5 text-sm font-medium text-white hover:bg-[#C9302C] disabled:opacity-50"
+          >
+            {busy ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} />}
+            {busy ? "Deleting..." : "Delete template"}
           </button>
         </div>
       </div>
@@ -210,6 +221,9 @@ export default function YourTemplates() {
   const [previewTemplate, setPreviewTemplate] = useState(null);
   const [deleteTemplate, setDeleteTemplate] = useState(null);
   const [menuTemplate, setMenuTemplate] = useState(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
+  const [notice, setNotice] = useState("");
 
   const fetchTemplates = useCallback(async () => {
     try {
@@ -251,6 +265,36 @@ export default function YourTemplates() {
     return () => clearTimeout(timeout);
   }, [fetchTemplates]);
 
+  const openDelete = (template) => {
+    setDeleteError("");
+    setDeleteTemplate(template);
+  };
+
+  const confirmDelete = async () => {
+    if (!deleteTemplate) return;
+    setDeleting(true);
+    setDeleteError("");
+    try {
+      const response = await fetch(`/api/wa-templates/${encodeURIComponent(deleteTemplate.id)}`, {
+        method: "DELETE",
+        credentials: "include",
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || !result.success) throw new Error(result.message || "Unable to delete template");
+
+      const removedName = deleteTemplate.name;
+      setDeleteTemplate(null);
+      setNotice(`"${removedName}" deleted successfully`);
+      // If that was the last row on this page, go back one page; otherwise just reload.
+      if (templates.length === 1 && page > 1) setPage((p) => p - 1);
+      else fetchTemplates();
+    } catch (err) {
+      setDeleteError(err.message || "Unable to delete template");
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   const approvedCount = useMemo(() => templates.filter((i) => i.status === "APPROVED").length, [templates]);
 
   const handleFilterChange = (setter, value) => { setter(value); setPage(1); };
@@ -274,7 +318,7 @@ export default function YourTemplates() {
             <button onClick={() => { setPreviewTemplate(template); setMenuTemplate(null); }} className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-sm hover:bg-[#F7F6F3]">
               <Eye size={14} /> Preview
             </button>
-            <button onClick={() => { setDeleteTemplate(template); setMenuTemplate(null); }} className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-sm text-[#E03E3E] hover:bg-[#FDEBEC]">
+            <button onClick={() => { openDelete(template); setMenuTemplate(null); }} className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-sm text-[#E03E3E] hover:bg-[#FDEBEC]">
               <Trash2 size={14} /> Delete
             </button>
           </div>
@@ -298,13 +342,12 @@ export default function YourTemplates() {
               <p className="text-sm text-[#787774]">Create a template and submit it to WhatsApp for approval.</p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={() => alert("Add Template feature will be integrated later.")}
+          <Link
+            href="/template/new"
             className="flex items-center gap-2 rounded-md bg-[#37352F] px-3.5 py-2 text-sm font-medium text-white hover:bg-black"
           >
             <Plus size={16} /> New template
-          </button>
+          </Link>
         </header>
 
         {/* Guideline note */}
@@ -318,6 +361,13 @@ export default function YourTemplates() {
             . WhatsApp reviews and approves each one before you can use it.
           </p>
         </div>
+
+        {notice && (
+          <div className="mb-4 flex items-center gap-2 rounded-md bg-[#EDF3EC] px-3 py-2 text-sm text-[#1C3829]">
+            <Check size={15} /> {notice}
+            <button onClick={() => setNotice("")} aria-label="Dismiss" className="ml-auto"><X size={14} /></button>
+          </div>
+        )}
 
         {/* Filters */}
         <div className="mb-4 flex flex-wrap items-center gap-2">
@@ -429,7 +479,15 @@ export default function YourTemplates() {
       </div>
 
       {previewTemplate && <TemplatePreview template={previewTemplate} onClose={() => setPreviewTemplate(null)} />}
-      {deleteTemplate && <DeleteModal template={deleteTemplate} onClose={() => setDeleteTemplate(null)} />}
+      {deleteTemplate && (
+        <DeleteModal
+          template={deleteTemplate}
+          busy={deleting}
+          error={deleteError}
+          onClose={() => setDeleteTemplate(null)}
+          onConfirm={confirmDelete}
+        />
+      )}
     </div>
   );
 }
