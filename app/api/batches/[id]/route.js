@@ -446,6 +446,9 @@ export async function GET(request, { params }) {
         demoMode: demo.demoMode || "",
         status: demo.status || "pending",
 
+        // Demo notes stored on the demo request
+        notes: typeof demo.notes === "string" ? demo.notes : "",
+
         requestedAt: demo.requestedAt || null,
         completedAt: demo.completedAt || null,
         createdAt: demo.createdAt || null,
@@ -842,6 +845,59 @@ export async function PATCH(request, { params }) {
           isOldStudent: Boolean(saved.isOldStudent),
           jobGuarantee: Boolean(saved.jobGuarantee),
           ...paymentSummary(saved),
+        },
+      });
+    }
+
+    // =================================================
+    // Save notes on a demo request
+    // =================================================
+
+    if (body.action === "update_demo_notes") {
+      const demoObjectId = toObjectId(body.demoId);
+
+      if (!demoObjectId) {
+        return fail("Invalid demo request ID");
+      }
+
+      if (typeof body.notes !== "string") {
+        return fail("Notes must be a string");
+      }
+
+      const notes = body.notes.trim();
+
+      if (notes.length > 2000) {
+        return fail("Notes cannot exceed 2000 characters");
+      }
+
+      // batchId is stored as a string on demo requests.
+      const result = await db.collection("demoRequests").findOneAndUpdate(
+        {
+          _id: demoObjectId,
+          batchId: str(batchObjectId),
+        },
+        {
+          $set: {
+            notes,
+            updatedAt: now,
+          },
+        },
+        { returnDocument: "after" }
+      );
+
+      // Driver v5 returns the document, v6+ returns { value } only with includeResultMetadata.
+      const saved = result?.value ?? result;
+
+      if (!saved || !saved._id) {
+        return fail("Demo request not found", 404);
+      }
+
+      return NextResponse.json({
+        success: true,
+        message: "Demo notes saved successfully",
+        data: {
+          id: str(saved._id),
+          notes: typeof saved.notes === "string" ? saved.notes : "",
         },
       });
     }

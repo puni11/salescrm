@@ -10,6 +10,7 @@ import {
   Clock3,
   IndianRupee,
   Mail,
+  MessageCircle,
   Pencil,
   Phone,
   Plus,
@@ -23,6 +24,7 @@ import {
   X,
   BookOpen,
 } from "lucide-react";
+import BulkWhatsAppModal from "../BulkWhatsAppModal";
 
 const TABS = ["Overview", "Students", "Tools Planing", "Trainers"];
 
@@ -209,6 +211,31 @@ function Empty({ text }) {
   return <div className={`px-3 py-8 text-center text-sm ${muted}`}>{text}</div>;
 }
 
+function SelectionBar({ count, onClear, onWhatsApp }) {
+  if (!count) return null;
+  return (
+    <div className="sticky top-2 z-30 mb-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#E3E2E0] bg-white p-3 shadow-sm">
+      <div className="flex items-center gap-2">
+        <span className="flex h-7 min-w-7 items-center justify-center rounded-md bg-[#E3EFFF] px-2 text-sm font-semibold text-[#2383E2]">
+          {count}
+        </span>
+        <span className="text-sm font-medium">selected</span>
+        <button type="button" onClick={onClear} className="ml-1 text-xs text-[#787774] hover:text-red-500">
+          Clear selection
+        </button>
+      </div>
+      <button
+        type="button"
+        onClick={onWhatsApp}
+        className="flex h-8 items-center gap-1.5 rounded-md border border-green-200 px-3 text-sm font-medium text-green-700 hover:bg-green-50"
+      >
+        <MessageCircle size={14} />
+        Bulk WhatsApp
+      </button>
+    </div>
+  );
+}
+
 function SectionTitle({ title, hint, action }) {
   return (
     <div className="mb-2 flex items-end justify-between gap-3">
@@ -279,6 +306,16 @@ export default function BatchDetails({ batchId, onBack, session }) {
   const [studentForm, setStudentForm] = useState({});
   const [sessionForm, setSessionForm] = useState(EMPTY_SESSION);
   const [confirm, setConfirm] = useState(null);
+
+  // Multi-select + bulk WhatsApp (students and demo requests)
+  const [selectedStudentIds, setSelectedStudentIds] = useState([]);
+  const [selectedDemoIds, setSelectedDemoIds] = useState([]);
+  const [waTarget, setWaTarget] = useState(null); // null | "students" | "demos"
+
+  // Demo request notes
+  const [notesDemo, setNotesDemo] = useState(null);
+  const [demoNotes, setDemoNotes] = useState("");
+  const [demoNotesSaving, setDemoNotesSaving] = useState(false);
 
   // Assign student modal
   const [assignModal, setAssignModal] = useState(false);
@@ -529,6 +566,63 @@ export default function BatchDetails({ batchId, onBack, session }) {
   };
 
   const openAssignModal = () => setAssignModal(true);
+
+  const toggleId = (setter) => (id) =>
+    setter((prev) =>
+      prev.includes(String(id))
+        ? prev.filter((item) => item !== String(id))
+        : [...prev, String(id)]
+    );
+  const toggleStudent = toggleId(setSelectedStudentIds);
+  const toggleDemo = toggleId(setSelectedDemoIds);
+
+  const toggleAll = (setter, ids) =>
+    setter((prev) => {
+      const all = ids.length > 0 && ids.every((id) => prev.includes(id));
+      return all
+        ? prev.filter((id) => !ids.includes(id))
+        : [...new Set([...prev, ...ids])];
+    });
+
+  const openDemoNotes = (demo) => {
+    if (!canManage) return;
+    setNotesDemo(demo);
+    setDemoNotes(demo.notes || "");
+  };
+
+  const closeDemoNotes = () => {
+    if (demoNotesSaving) return;
+    setNotesDemo(null);
+    setDemoNotes("");
+  };
+
+  const submitDemoNotes = async (e) => {
+    e.preventDefault();
+    if (!notesDemo?.id || !canManage) return;
+
+    if (demoNotes.length > 2000) {
+      window.alert("Notes cannot exceed 2000 characters.");
+      return;
+    }
+
+    setDemoNotesSaving(true);
+    setNotice("");
+    try {
+      const result = await request(endpoint, "PATCH", {
+        action: "update_demo_notes",
+        demoId: notesDemo.id,
+        notes: demoNotes.trim(),
+      });
+      setNotice(result.message || "Demo notes saved successfully");
+      setNotesDemo(null);
+      setDemoNotes("");
+      await loadBatch();
+    } catch (err) {
+      window.alert(err.message || "Could not save demo notes");
+    } finally {
+      setDemoNotesSaving(false);
+    }
+  };
 
   // The batch is selected automatically: it is part of the URL
   const submitAssign = (payload) =>
@@ -930,6 +1024,45 @@ export default function BatchDetails({ batchId, onBack, session }) {
   const canEdit = role !== "placemenCell";
   const canAddSession = canManage;
 
+  // Recipients for bulk WhatsApp, built from whatever is still selected.
+  const selectedStudents = students.filter((s) =>
+    selectedStudentIds.includes(String(s.studentId))
+  );
+  const selectedDemos = demoRequests.filter((d) =>
+    selectedDemoIds.includes(String(d.id))
+  );
+
+  const waRecipients =
+    waTarget === "students"
+      ? selectedStudents.map((s) => ({
+          id: s.studentId,
+          name: s.name,
+          phone: s.phone,
+          email: s.email,
+          course: data.courseName,
+          status: s.paymentStatus,
+          counsellor: "",
+        }))
+      : waTarget === "demos"
+      ? selectedDemos.map((d) => ({
+          id: d.id,
+          name: d.leadName,
+          phone: d.leadPhone,
+          email: d.leadEmail,
+          course: d.course,
+          status: d.status,
+          counsellor: d.assignedTo?.name || "",
+        }))
+      : [];
+
+  const closeWhatsApp = () => setWaTarget(null);
+  const finishWhatsApp = () => {
+    if (waTarget === "students") setSelectedStudentIds([]);
+    if (waTarget === "demos") setSelectedDemoIds([]);
+    setNotice("WhatsApp messages sent successfully");
+    setWaTarget(null);
+  };
+
   const studentActions = {
     onEdit: openStudentEditor,
     onRemove: removeStudent,
@@ -1101,8 +1234,22 @@ export default function BatchDetails({ batchId, onBack, session }) {
                   }
                 />
 
+                {canManage && (
+                  <SelectionBar
+                    count={selectedStudents.length}
+                    onClear={() => setSelectedStudentIds([])}
+                    onWhatsApp={() => setWaTarget("students")}
+                  />
+                )}
+
                 <StudentTable
                   students={students}
+                  selectable={canManage}
+                  selectedIds={selectedStudentIds}
+                  onToggleSelect={toggleStudent}
+                  onToggleAll={() =>
+                    toggleAll(setSelectedStudentIds, students.map((s) => String(s.studentId)))
+                  }
                   {...studentActions}
                   readOnly={isTrainer}
                   hideFinancials={!canViewFinancials}
@@ -1138,24 +1285,60 @@ export default function BatchDetails({ batchId, onBack, session }) {
                   </div>
                 </div>
 
+                {canManage && (
+                  <SelectionBar
+                    count={selectedDemos.length}
+                    onClear={() => setSelectedDemoIds([])}
+                    onWhatsApp={() => setWaTarget("demos")}
+                  />
+                )}
+
                 {/* Demo Request Table */}
                 {demoRequests.length ? (
                   <div className="overflow-x-auto">
-                    <table className="w-full min-w-[950px] text-left text-sm">
+                    <table className="w-full min-w-[1150px] text-left text-sm">
                       <thead className={`border-y ${line} text-xs ${muted}`}>
                         <tr>
+                          {canManage && (
+                            <th className="w-10 px-3 py-2 font-normal">
+                              <input
+                                type="checkbox"
+                                className="h-4 w-4 cursor-pointer accent-[#2383E2]"
+                                aria-label="Select all demo requests"
+                                checked={
+                                  demoRequests.length > 0 &&
+                                  demoRequests.every((d) => selectedDemoIds.includes(String(d.id)))
+                                }
+                                onChange={() =>
+                                  toggleAll(setSelectedDemoIds, demoRequests.map((d) => String(d.id)))
+                                }
+                              />
+                            </th>
+                          )}
                           <th className="px-3 py-2 font-normal">Lead</th>
                           <th className="px-3 py-2 font-normal">Course</th>
                           <th className="px-3 py-2 font-normal">Demo Mode</th>
                           <th className="px-3 py-2 font-normal">Counsellor</th>
                           <th className="px-3 py-2 font-normal">Requested At</th>
                           <th className="px-3 py-2 font-normal">Status</th>
+                          <th className="px-3 py-2 font-normal">Notes</th>
                         </tr>
                       </thead>
 
                       <tbody>
                         {demoRequests.map((demo) => (
                           <tr key={demo.id} className={`border-b ${line} ${hoverBg}`}>
+                            {canManage && (
+                              <td className="px-3 py-3">
+                                <input
+                                  type="checkbox"
+                                  className="h-4 w-4 cursor-pointer accent-[#2383E2]"
+                                  aria-label={`Select ${demo.leadName || "lead"}`}
+                                  checked={selectedDemoIds.includes(String(demo.id))}
+                                  onChange={() => toggleDemo(demo.id)}
+                                />
+                              </td>
+                            )}
                             <td className="px-3 py-3">
                               <p className="font-medium">{demo.leadName || "Unknown lead"}</p>
 
@@ -1188,6 +1371,30 @@ export default function BatchDetails({ batchId, onBack, session }) {
 
                             <td className="px-3 py-3">
                               <Status value={demo.status} />
+                            </td>
+
+                            <td className="min-w-56 max-w-sm px-3 py-3">
+                              <div className="flex items-start gap-2">
+                                <div className="min-w-0 flex-1 whitespace-pre-wrap break-words text-xs text-[#37352f]">
+                                  {demo.notes?.trim() ? (
+                                    demo.notes
+                                  ) : (
+                                    <span className={`italic ${muted}`}>No notes added</span>
+                                  )}
+                                </div>
+                                {canManage && (
+                                  <Btn
+                                    type="button"
+                                    variant="ghost"
+                                    className="shrink-0 whitespace-nowrap text-xs"
+                                    onClick={() => openDemoNotes(demo)}
+                                    title={demo.notes?.trim() ? "Edit demo notes" : "Add demo notes"}
+                                  >
+                                    <Pencil size={12} />
+                                    {demo.notes?.trim() ? "Edit" : "Add notes"}
+                                  </Btn>
+                                )}
+                              </div>
                             </td>
                           </tr>
                         ))}
@@ -1933,6 +2140,52 @@ export default function BatchDetails({ batchId, onBack, session }) {
         />
       )}
 
+      {/* ---------- Demo notes ---------- */}
+      {canManage && notesDemo && (
+        <Modal
+          title={`${notesDemo.notes?.trim() ? "Edit" : "Add"} notes - ${notesDemo.leadName || "Lead"}`}
+          onClose={closeDemoNotes}
+          width="max-w-xl"
+        >
+          <form onSubmit={submitDemoNotes} className="space-y-4">
+            <div>
+              <p className={`text-xs ${muted}`}>Demo request</p>
+              <p className="mt-1 text-sm font-medium">{notesDemo.leadName || "Unknown lead"}</p>
+            </div>
+
+            <Field label="Demo notes">
+              <textarea
+                rows={6}
+                maxLength={2000}
+                className={inputClass}
+                placeholder="Add notes about this demo..."
+                value={demoNotes}
+                onChange={(e) => setDemoNotes(e.target.value)}
+              />
+            </Field>
+            <p className={`-mt-2 text-right text-xs ${muted}`}>{demoNotes.length}/2000 characters</p>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <Btn type="button" variant="outline" disabled={demoNotesSaving} onClick={closeDemoNotes}>
+                Cancel
+              </Btn>
+              <Btn type="submit" variant="primary" disabled={demoNotesSaving}>
+                {demoNotesSaving ? "Saving..." : "Save notes"}
+              </Btn>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {/* ---------- Bulk WhatsApp ---------- */}
+      {canManage && waTarget && (
+        <BulkWhatsAppModal
+          recipients={waRecipients}
+          onClose={closeWhatsApp}
+          onDone={finishWhatsApp}
+        />
+      )}
+
       {/* ---------- Are you sure? ---------- */}
       {confirm && (
         <ConfirmDialog
@@ -2252,6 +2505,10 @@ function StudentTable({
   allowFeeActions = false,
   onEditNotes,
   canManageNotes = false,
+  selectable = false,
+  selectedIds = [],
+  onToggleSelect,
+  onToggleAll,
 }) {
   if (!students.length) return <Empty text="No students assigned to this batch" />;
 
@@ -2260,6 +2517,20 @@ function StudentTable({
       <table className="w-full min-w-[1000px] text-left text-sm">
         <thead className={`border-y ${line} text-xs ${muted}`}>
           <tr>
+            {selectable && (
+              <th className="w-10 px-3 py-2 font-normal">
+                <input
+                  type="checkbox"
+                  className="h-4 w-4 cursor-pointer accent-[#2383E2]"
+                  aria-label="Select all students"
+                  checked={
+                    students.length > 0 &&
+                    students.every((s) => selectedIds.includes(String(s.studentId)))
+                  }
+                  onChange={() => onToggleAll?.()}
+                />
+              </th>
+            )}
             <th className="px-3 py-2 font-normal">Student</th>
             <th className="px-3 py-2 font-normal">Learning</th>
             <th className="px-3 py-2 font-normal">Tools</th>
@@ -2288,6 +2559,17 @@ function StudentTable({
 
             return (
               <tr key={student.studentId} className={`border-b ${line} ${hoverBg}`}>
+                {selectable && (
+                  <td className="px-3 py-2.5">
+                    <input
+                      type="checkbox"
+                      className="h-4 w-4 cursor-pointer accent-[#2383E2]"
+                      aria-label={`Select ${student.name}`}
+                      checked={selectedIds.includes(String(student.studentId))}
+                      onChange={() => onToggleSelect?.(student.studentId)}
+                    />
+                  </td>
+                )}
                 <td className="px-3 py-2.5">
                   <div className="font-medium">{student.name}</div>
                   {student.phone && (
