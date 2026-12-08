@@ -44,7 +44,7 @@ import FolloUpModal from "@/component/FolloUpModal";
 import OtherCourseModal from "@/component/OtherCourseModal";
 import ChangeCounsellor from "@/component/ChangeCounsellorModal";
 import TargetsPanel from "@/component/TargetsSidebar";
-
+import BulkStatusTag from "@/component/BulkStatusTag";
 // --- CONSTANTS ---
 const PROFILES = ["student", "fresher", "professional", "business", "other"];
 
@@ -687,7 +687,16 @@ export default function App({ session }) {
       setWaSending(false);
     }
   };
+const handleBulkStatusTagUpdated = async (data) => {
+  toast.success(
+    `${data.modifiedCount} leads updated successfully`
+  );
 
+  setSelectedLeadIds([]);
+  setSelectedLeadRecords({});
+
+  await fetchLeads();
+};
   const handleBulkAction = async () => {
     if (!selectedLeadIds.length) return;
 
@@ -1070,6 +1079,8 @@ export default function App({ session }) {
     loading={achievementLoading}
     onRefresh={fetchAchievementReport}
     formatINR={formatINR}
+      role={session?.user?.role}
+  currentCounsellorId={session?.user?.id}
   />
 </div>
 </div>
@@ -1258,6 +1269,12 @@ export default function App({ session }) {
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+  <BulkStatusTag
+    selectedLeadIds={selectedLeadIds}
+    onUpdated={handleBulkStatusTagUpdated}
+  />
+</div>
               <button
                 type="button"
                 onClick={() => setBulkAction("delete")}

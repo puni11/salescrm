@@ -11,7 +11,8 @@ import {
   PhoneOffIcon,
 } from "lucide-react";
 import BackButton from "@/lib/BackButton";
-import { fetchCounsellors } from "@/lib/helper/helper";
+import { fetchCounsellors, fetchCourse } from "@/lib/helper/helper";
+import BulkWhatsAppModal from "@/component/BulkWhatsAppModal";
 
 /* ---------- Notion-style tokens ---------- */
 const FONT =
@@ -180,8 +181,11 @@ export default function CallLogsPage({ id, session }) {
   const [error, setError] = useState(false);
   const [unauthorized, setUnauthorized] = useState(false);
   const [counsellors, setCounsellors] = useState([]);
+  const [courses, setCourses] = useState([]);
   const [stats, setStats] = useState(null);
   const [isMobileFiltersOpen, setIsMobileFiltersOpen] = useState(false);
+  const [selectedLogIds, setSelectedLogIds] = useState([]);
+  const [isBulkWhatsAppOpen, setIsBulkWhatsAppOpen] = useState(false);
 
   const [page, setPage] = useState(1);
   const [pages, setPages] = useState(0); 
@@ -206,6 +210,12 @@ export default function CallLogsPage({ id, session }) {
   useEffect(() => {
     if (!id) fetchCounsellors(setCounsellors, () => {});
   }, [id]);
+
+  // Load courses using the same shared course API/helper as the main CRM.
+  // Keep this separate from the call-log loading state.
+  useEffect(() => {
+    fetchCourse(setCourses, () => {});
+  }, []);
 
   useEffect(() => () => abortRef.current?.abort(), []);
 
@@ -262,6 +272,10 @@ export default function CallLogsPage({ id, session }) {
   };
 
   useEffect(() => {
+    setSelectedLogIds([]);
+  }, [page, debouncedSearch, callTypeFilter, courseFilter, selectedCounsellor, fromDate, toDate]);
+
+  useEffect(() => {
     fetchLogs();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [page, debouncedSearch, callTypeFilter, courseFilter, selectedCounsellor, fromDate, toDate]);
@@ -287,6 +301,67 @@ export default function CallLogsPage({ id, session }) {
   };
 
   const windowLabel = trendWindowLabel(fromDate, toDate);
+
+  // Bulk selection applies to the currently visible page of call logs.
+  const getLogId = (log) => String(log?._id || log?.id || "");
+  const selectableLogIds = logs.map(getLogId).filter(Boolean);
+
+  const allVisibleSelected =
+    selectableLogIds.length > 0 &&
+    selectableLogIds.every((logId) => selectedLogIds.includes(logId));
+
+  const toggleLogSelection = (logId) => {
+    const key = String(logId);
+    if (!key) return;
+
+    setSelectedLogIds((current) =>
+      current.includes(key)
+        ? current.filter((item) => item !== key)
+        : [...current, key]
+    );
+  };
+
+  const toggleSelectVisible = () => {
+    setSelectedLogIds((current) =>
+      allVisibleSelected
+        ? current.filter((item) => !selectableLogIds.includes(item))
+        : [...new Set([...current, ...selectableLogIds])]
+    );
+  };
+
+  // Send one message per unique phone number, even if multiple calls exist.
+  const selectedRecipients = (() => {
+    const selected = logs.filter((log) =>
+      selectedLogIds.includes(String(log._id))
+    );
+    const unique = new Map();
+
+    selected.forEach((log) => {
+      const lead = log.lead || {};
+      const phone = String(log.phone || lead.phone || lead.mobile || "").trim();
+      const normalizedPhone = phone.replace(/\\D/g, "");
+      if (!normalizedPhone) return;
+
+      unique.set(normalizedPhone, {
+        id: String(log._id),
+        name: lead.name || log.name || "",
+        phone,
+        email: lead.email || "",
+        course: lead.course || "",
+        status: lead.status || "",
+        counsellor: log.counsellorName || "",
+      });
+    });
+
+    return [...unique.values()];
+  })();
+
+  const closeBulkWhatsApp = () => setIsBulkWhatsAppOpen(false);
+
+  const handleBulkWhatsAppDone = () => {
+    setSelectedLogIds([]);
+    setIsBulkWhatsAppOpen(false);
+  };
 
   /* ---------- Filters ---------- */
   const fieldClasses = `h-8 rounded-md border ${BORDER_STRONG} bg-white px-2 text-[13px] text-[#37352f] outline-none transition-colors ${HOVER} focus:ring-2 focus:ring-[#2383e2]/40`;
@@ -333,8 +408,11 @@ export default function CallLogsPage({ id, session }) {
           <Label text="Course" />
           <select value={courseFilter} onChange={onFilter(setCourseFilter)} className={fieldClasses}>
             <option value="">All courses</option>
-            <option value="Digital Marketing">Digital Marketing</option>
-            <option value="Azure + Azure DevOps">Azure + Azure DevOps</option>
+            {courses.map((item) => (
+              <option key={item._id} value={item.name}>
+                {item.name}
+              </option>
+            ))}
           </select>
         </div>
 
@@ -453,149 +531,242 @@ export default function CallLogsPage({ id, session }) {
           </div>
         </div>
 
-        {/* Table */}
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[760px] text-left text-sm">
-            <thead>
-              <tr className={`border-b ${BORDER}`}>
-                <Th icon={User}>Lead</Th>
-                <Th icon={Smartphone}>Mobile</Th>
-                <Th icon={Calendar}>Call time</Th>
-                <Th icon={Phone}>Type &amp; duration</Th>
-                <Th icon={Phone}>Course &amp; counsello</Th>
-                <Th icon={Headphones}>Counsellor</Th>
-              </tr>
-            </thead>
+        {/* Bulk selection actions */}
+        {selectedLogIds.length > 0 && (
+          <div className="my-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#128C7E]/20 bg-[#128C7E]/5 px-4 py-3">
+            <div className="text-sm font-medium text-[#128C7E]">
+              {selectedLogIds.length} call logs selected
+              <span className="ml-2 text-xs font-normal text-gray-500">
+                ({selectedRecipients.length} unique recipients)
+              </span>
+            </div>
 
-            <tbody>
-              {loading ? (
-                Array.from({ length: 6 }).map((_, i) => (
-                  <tr key={i} className={`animate-pulse border-b ${BORDER}`}>
-                    <td className="px-2 py-3">
-                      <div className="mb-2 h-4 w-40 rounded bg-[rgba(55,53,47,0.08)]" />
-                      <div className="h-3 w-56 rounded bg-[rgba(55,53,47,0.06)]" />
-                    </td>
-                    <td className="px-2 py-3">
-                      <div className="mb-2 h-4 w-28 rounded bg-[rgba(55,53,47,0.08)]" />
-                      <div className="h-3 w-16 rounded bg-[rgba(55,53,47,0.06)]" />
-                    </td>
-                    <td className="px-2 py-3">
-                      <div className="mb-2 h-4 w-20 rounded bg-[rgba(55,53,47,0.08)]" />
-                      <div className="h-3 w-14 rounded bg-[rgba(55,53,47,0.06)]" />
-                    </td>
-                    <td className="px-2 py-3">
-                      <div className="mb-2 h-4 w-32 rounded bg-[rgba(55,53,47,0.08)]" />
-                      <div className="h-3 w-24 rounded bg-[rgba(55,53,47,0.06)]" />
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setSelectedLogIds([])}
+                className="rounded-md border border-gray-200 bg-white px-3 py-2 text-sm hover:bg-gray-50"
+              >
+                Clear selection
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsBulkWhatsAppOpen(true)}
+                disabled={selectedRecipients.length === 0}
+                className="rounded-md bg-[#128C7E] px-4 py-2 text-sm font-medium text-white hover:bg-[#0e7166] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Send Bulk WhatsApp
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Table */}
+        <div className={`mt-3 overflow-hidden rounded-lg border ${BORDER}`}>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[1050px] table-fixed text-left text-sm">
+              <colgroup>
+                <col style={{ width: "44px" }} />
+                <col style={{ width: "220px" }} />
+                <col style={{ width: "150px" }} />
+                <col style={{ width: "165px" }} />
+                <col style={{ width: "150px" }} />
+                <col style={{ width: "170px" }} />
+                <col style={{ width: "170px" }} />
+              </colgroup>
+
+              <thead className="bg-[#fafafa]">
+                <tr className={`border-b ${BORDER}`}>
+                  <th className="px-3 py-3">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all call logs on this page"
+                      checked={allVisibleSelected}
+                      onChange={toggleSelectVisible}
+                      disabled={!logs.length || loading}
+                      className="h-4 w-4 cursor-pointer accent-[#128C7E] disabled:cursor-not-allowed"
+                    />
+                  </th>
+                  <Th icon={User}>Lead</Th>
+                  <Th icon={Smartphone}>Mobile</Th>
+                  <Th icon={Calendar}>Call time</Th>
+                  <Th icon={Phone}>Type &amp; duration</Th>
+                  <Th icon={BookOpen}>Course</Th>
+                  <Th icon={Headphones}>Counsellor</Th>
+                </tr>
+              </thead>
+
+              <tbody>
+                {loading ? (
+                  Array.from({ length: 6 }).map((_, i) => (
+                    <tr key={i} className={`animate-pulse border-b ${BORDER}`}>
+                      {Array.from({ length: 7 }).map((__, j) => (
+                        <td key={j} className="px-3 py-4">
+                          <div className="h-4 w-24 rounded bg-[rgba(55,53,47,0.08)]" />
+                          <div className="mt-2 h-3 w-16 rounded bg-[rgba(55,53,47,0.06)]" />
+                        </td>
+                      ))}
+                    </tr>
+                  ))
+                ) : error ? (
+                  <tr>
+                    <td colSpan={7} className="px-4 py-16 text-center">
+                      <AlertCircle className="mx-auto mb-2 h-6 w-6 text-[#e03e3e]" />
+                      <p className="text-[15px] font-medium">Couldn&apos;t load call logs</p>
+                      <p className={`mt-1 text-[13px] ${MUTED}`}>
+                        Check your connection and try again.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={fetchLogs}
+                        className={`mt-3 inline-flex h-8 items-center gap-1.5 rounded-md border ${BORDER_STRONG} px-3 text-[13px] transition-colors ${HOVER}`}
+                      >
+                        <RefreshCw size={13} />
+                        Try again
+                      </button>
                     </td>
                   </tr>
-                ))
-              ) : error ? (
-                <tr>
-                  <td colSpan={4} className="px-2 py-16 text-center">
-                    <AlertCircle className="mx-auto mb-2 h-6 w-6 text-[#e03e3e]" />
-                    <p className="text-[15px] font-medium">Couldn&apos;t load call logs</p>
-                    <p className={`mt-1 text-[13px] ${MUTED}`}>Check your connection and try again.</p>
-                    <button
-                      onClick={fetchLogs}
-                      className={`mt-3 inline-flex h-8 items-center gap-1.5 rounded-md border ${BORDER_STRONG} px-3 text-[13px] transition-colors ${HOVER}`}
-                    >
-                      <RefreshCw size={13} />
-                      Try again
-                    </button>
-                  </td>
-                </tr>
-              ) : logs.length === 0 ? (
-                <tr>
-                  <td colSpan={4} className="px-2 py-16 text-center">
-                    <p className="text-[15px] font-medium">No call logs found</p>
-                    <p className={`mt-1 text-[13px] ${MUTED}`}>
-                      {hasFilters ? "Try changing or clearing your filters." : "New calls will appear here."}
-                    </p>
-                    {hasFilters && (
-                      <button
-                        onClick={clearFilters}
-                        className={`mt-3 inline-flex h-8 items-center rounded-md border ${BORDER_STRONG} px-3 text-[13px] transition-colors ${HOVER}`}
-                      >
-                        Clear filters
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              ) : (
-                logs.map((log) => {
-                  const date = log.call_time ? new Date(log.call_time) : null;
-                  const lead = log.lead || {};
-                  const type = CALL_TYPE_TAG[log.call_type];
-                  const agent = log.counsellorName || "Unknown";
+                ) : logs.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="px-4 py-16 text-center">
+                      <p className="text-[15px] font-medium">No call logs found</p>
+                      <p className={`mt-1 text-[13px] ${MUTED}`}>
+                        {hasFilters
+                          ? "Try changing or clearing your filters."
+                          : "New calls will appear here."}
+                      </p>
+                      {hasFilters && (
+                        <button
+                          type="button"
+                          onClick={clearFilters}
+                          className={`mt-3 inline-flex h-8 items-center rounded-md border ${BORDER_STRONG} px-3 text-[13px] transition-colors ${HOVER}`}
+                        >
+                          Clear filters
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ) : (
+                  logs.map((log) => {
+                    const logId = getLogId(log);
+                    const lead = log.lead || {};
+                    const date = log.call_time ? new Date(log.call_time) : null;
+                    const validDate = date && !Number.isNaN(date.getTime());
+                    const type = CALL_TYPE_TAG[log.call_type];
+                    const agent = id
+                      ? session?.user?.name || "Unknown"
+                      : log.counsellorName || "Unknown";
+                    const phone =
+                      log.phone || lead.phone || lead.mobile || "N/A";
+                    const selected = selectedLogIds.includes(logId);
 
-                  return (
-                    <tr key={log._id} className={`border-b ${BORDER} transition-colors hover:bg-[rgba(55,53,47,0.03)]`}>
-                      <td className="px-2 py-2.5 align-top">
-                        {lead.name ? (
-                          <>
-                            <div className="text-[14px] font-medium">{lead.name}</div>
-                            <div className={`mt-0.5 text-xs ${MUTED}`}>
-                             {lead.email || "No email"}
-                            </div>
-                          </>
-                        ) : (
-                          <>
-                            <div className="text-[14px] font-medium">{log.phone || "Unknown number"}</div>
+                    return (
+                      <tr
+                        key={logId || `${phone}-${log.call_time}`}
+                        className={`border-b ${BORDER} transition-colors ${
+                          selected
+                            ? "bg-[#eaf5f3]"
+                            : "hover:bg-[rgba(55,53,47,0.03)]"
+                        }`}
+                      >
+                        {/* Row checkbox */}
+                        <td className="px-3 py-3 align-top">
+                          <input
+                            type="checkbox"
+                            aria-label={`Select ${lead.name || phone || "call log"}`}
+                            checked={selected}
+                            onChange={() => toggleLogSelection(logId)}
+                            disabled={!logId}
+                            className="h-4 w-4 cursor-pointer accent-[#128C7E] disabled:cursor-not-allowed"
+                          />
+                        </td>
+
+                        {/* Lead */}
+                        <td className="px-3 py-3 align-top">
+                          <div className="truncate text-sm font-medium" title={lead.name || log.name || ""}>
+                            {lead.name || log.name || "Unknown"}
+                          </div>
+                          <div className={`mt-1 truncate text-xs ${MUTED}`} title={lead.email || ""}>
+                            {lead.email || "No email"}
+                          </div>
+                          {!lead.name && (
                             <div className="mt-1">
                               <Tag color="orange">Not registered</Tag>
                             </div>
-                          </>
-                        )}
-                      </td>
-   <td className="px-2 py-2.5 align-top whitespace-nowrap">
+                          )}
+                        </td>
 
-                        <div className={`mt-1 flex items-center gap-1 text-xs ${MUTED}`}>
-                          <Clock size={12} />
-                          {(log.phone)}
-                        </div>
-                      </td>
-                      <td className="px-2 py-2.5 align-top whitespace-nowrap">
-                        {date ? (
-                          <>
-                            <div className="text-[14px]">
-                              {date.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}
+                        {/* Mobile */}
+                        <td className="px-3 py-3 align-top">
+                          <div className="flex items-center gap-2 whitespace-nowrap text-sm">
+                            <Smartphone size={14} className={FAINT} />
+                            {phone}
+                          </div>
+                        </td>
+
+                        {/* Call time */}
+                        <td className="px-3 py-3 align-top">
+                          {validDate ? (
+                            <>
+                              <div className="text-sm">
+                                {date.toLocaleDateString("en-US", {
+                                  month: "short",
+                                  day: "numeric",
+                                  year: "numeric",
+                                })}
+                              </div>
+                              <div className={`mt-1 text-xs ${MUTED}`}>
+                                {date.toLocaleTimeString([], {
+                                  hour: "2-digit",
+                                  minute: "2-digit",
+                                })}
+                              </div>
+                            </>
+                          ) : (
+                            <span className={FAINT}>—</span>
+                          )}
+                        </td>
+
+                        {/* Call type and duration */}
+                        <td className="px-3 py-3 align-top">
+                          <Tag color={type?.color || "gray"}>
+                            {type?.label || log.call_type || "Unknown"}
+                          </Tag>
+                          <div className={`mt-2 flex items-center gap-1 whitespace-nowrap text-xs ${MUTED}`}>
+                            <Clock size={12} />
+                            {formatDuration(log.duration_seconds)}
+                          </div>
+                        </td>
+
+                        {/* Course */}
+                        <td className="px-3 py-3 align-top">
+                          {lead.course ? (
+                            <div className="truncate" title={lead.course}>
+                              <Tag color="purple">{lead.course}</Tag>
                             </div>
-                            <div className={`mt-0.5 text-xs ${MUTED}`}>
-                              {date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
-                            </div>
-                          </>
-                        ) : (
-                          <span className={FAINT}>—</span>
-                        )}
-                      </td>
+                          ) : (
+                            <span className={FAINT}>—</span>
+                          )}
+                        </td>
 
-                      <td className="px-2 py-2.5 align-top whitespace-nowrap">
-                        <Tag color={type?.color || "gray"}>{type?.label || log.call_type || "Not connected"}</Tag>
-                        <div className={`mt-1 flex items-center gap-1 text-xs ${MUTED}`}>
-                          <Clock size={12} />
-                          {formatDuration(log.duration_seconds)}
-                        </div>
-                      </td>
-
-                      <td className="px-2 py-2.5 align-top">
-                        {lead.course ? <Tag color="purple">{lead.course}</Tag> : <span className={FAINT}>—</span>}
-                       
-                      </td>
-                      <td className="px-2 py-2.5 align-top">
-                        <div className={`mt-1 flex items-center gap-1.5 text-xs ${MUTED}`}>
-                          <span className="flex h-[18px] w-[18px] items-center justify-center rounded-full bg-[#e3e2e0] text-[10px] font-medium text-[#32302c]">
-                            {agent.charAt(0).toUpperCase()}
-                          </span>
-                          {id? session.user.name : agent}
-                        </div>
-                       
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
+                        {/* Counsellor */}
+                        <td className="px-3 py-3 align-top">
+                          <div className="flex min-w-0 items-center gap-2">
+                            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#e3e2e0] text-xs font-medium text-[#32302c]">
+                              {agent.charAt(0).toUpperCase()}
+                            </span>
+                            <span className="truncate text-sm" title={agent}>
+                              {agent}
+                            </span>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
 
         {/* Pagination */}
@@ -669,6 +840,14 @@ export default function CallLogsPage({ id, session }) {
           </div>
         </div>
       </div>
+
+      {isBulkWhatsAppOpen && (
+        <BulkWhatsAppModal
+          recipients={selectedRecipients}
+          onClose={closeBulkWhatsApp}
+          onDone={handleBulkWhatsAppDone}
+        />
+      )}
     </div>
   );
 }
