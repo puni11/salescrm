@@ -59,6 +59,7 @@ const EMPTY_FORM = {
   status: "upcoming",
   batchType: "regular",
   isWeekEndBatch: false,
+  notes: "",
 };
 
 const STATUS_OPTIONS = [
@@ -738,6 +739,7 @@ export default function BatchManager({ session }) {
       status: batch.status || "upcoming",
       batchType: normalizeBatchType(batch.batchType),
       isWeekEndBatch: batch.isWeekEndBatch === true,
+      notes: batch.notes || "",
     });
     setShowModal(true);
   };
@@ -859,6 +861,7 @@ export default function BatchManager({ session }) {
             status: form.status,
             batchType: normalizeBatchType(form.batchType),
             isWeekEndBatch: Boolean(form.isWeekEndBatch),
+            notes: form.notes.trim(),
           }),
         }
       );
@@ -1116,7 +1119,7 @@ export default function BatchManager({ session }) {
             <table className="w-full min-w-[1950px] border-collapse text-left">
               <thead className="bg-[#FAFAF9]">
                 <tr className="border-b border-[#E9E9E7]">
-                  {["Batch", "Course / Type", "Batch Summary", "Start date", "Schedule", "Trainers", "Ongoing tools", "Upcoming tools", "Remaining tools", "Completed tools", "Status", "Actions"].map((heading) => (
+                  {["Batch", "Course / Type", "Batch Summary", "Start date", "Schedule", "Trainers", "Ongoing tools", "Upcoming tools", "Remaining tools", "Completed tools", "Notes", "Status", "Actions"].map((heading) => (
                     <th key={heading} className="whitespace-nowrap px-3 py-3 text-xs font-medium text-[#787774]">{heading}</th>
                   ))}
                 </tr>
@@ -1227,6 +1230,13 @@ export default function BatchManager({ session }) {
                             ))}
                           </div>
                         ) : <span className="text-xs text-[#C7C6C3]">None</span>}
+                      </td>
+                      <td className="min-w-[220px] max-w-[300px] px-3 py-3">
+                        {batch.notes?.trim() ? (
+                          <p className="whitespace-pre-wrap break-words text-xs leading-5 text-[#787774]">{batch.notes}</p>
+                        ) : (
+                          <span className="text-xs text-[#C7C6C3]">No notes</span>
+                        )}
                       </td>
                       <td className="px-3 py-3">
                         {isTrainer ? (
@@ -1371,6 +1381,12 @@ export default function BatchManager({ session }) {
                         <Clock2 size={12} className="text-[#9B9A97]" />
                         {timing}
                       </p>
+                      {batch.notes?.trim() && (
+                        <div className="mt-2 rounded-[4px] bg-[#FAFAF9] px-2.5 py-2">
+                          <p className="mb-0.5 text-[10px] font-semibold uppercase tracking-wide text-[#9B9A97]">Notes</p>
+                          <p className="whitespace-pre-wrap break-words text-xs leading-5 text-[#787774]">{batch.notes}</p>
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -1714,6 +1730,16 @@ export default function BatchManager({ session }) {
                         ? "Yes, weekend batch"
                         : "No, regular weekdays"}
                     </label>
+                  </Property>
+
+                  <Property icon={BookOpen} label="Notes" hint="Add internal notes or important batch details.">
+                    <textarea
+                      rows={4}
+                      value={form.notes}
+                      onChange={(e) => setForm((p) => ({ ...p, notes: e.target.value }))}
+                      placeholder="Add notes about this batch..."
+                      className={`${fieldClass} min-h-[96px] resize-y`}
+                    />
                   </Property>
 
                   <Property

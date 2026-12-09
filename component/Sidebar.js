@@ -20,6 +20,8 @@ import {
   BookCheck,
   Monitor,
   Handshake,
+  ChartBar,
+  BarChart,
 } from "lucide-react";
 import { signOut } from "next-auth/react";
 import Image from "next/image";
@@ -266,6 +268,26 @@ export default function Sidebar({ session, collapsed, setCollapsed }) {
             label="Leads"
             collapsed={collapsed}
             active={pathname.includes('leads')}
+          />)}
+{isAdmin && <NavGroup
+            icon={BarChart}
+            label="Financial"
+            collapsed={collapsed}
+            setCollapsed={setCollapsed}
+            active={pathname.includes("/financial")}
+           items={[
+  ...((isAdmin) ? [
+    { href: "/financial/report", label: "Monthly Report", active: pathname === "/financial/report" },
+    { href: "/financial/monthly-targets", label: "Target Config", active: pathname === "/financial/monthly-targets" },
+  ] : []),
+]}
+          />}
+          {(isCounsellor) && (<NavItem
+            href={`financial/report/${session.user.id}`}
+            icon={ChartBar}
+            label="Monthly Report"
+            collapsed={collapsed}
+            active={pathname.includes(`financial/report/${session.user.id}`)}
           />)}
 
          {(isAdmin || isCounsellor) && (  <NavItem

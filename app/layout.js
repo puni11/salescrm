@@ -25,7 +25,7 @@ export default async function RootLayout({ children }) {
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     > 
     <Toaster position="top-right" />
-      <body className="min-h-full flex flex-col">
+      <body className="min-h-full flex flex-col dark:bg-white">
           {children}
         </body>
     </html>

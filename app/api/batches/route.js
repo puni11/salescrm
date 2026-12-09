@@ -13,7 +13,6 @@ const VALID_STATUSES = [
   "completed",
 ];
 
-// Batch type: "regular" is the default (also used for older batches without a type)
 const VALID_BATCH_TYPES = ["regular", "special"];
 const DEFAULT_BATCH_TYPE = "regular";
 
@@ -39,7 +38,18 @@ function validateBatch(body) {
   const tools = body.tools;
   const assignments = body.toolTrainerAssignments;
 
-  // Missing / empty type falls back to "regular"
+  // Optional batch notes
+  const notes =
+    body.notes === undefined || body.notes === null
+      ? ""
+      : typeof body.notes === "string"
+        ? body.notes.trim()
+        : null;
+
+  if (notes === null) {
+    return { error: "Notes must be a string" };
+  }
+
   const batchType =
     body.batchType === undefined ||
     body.batchType === null ||
@@ -47,7 +57,6 @@ function validateBatch(body) {
       ? DEFAULT_BATCH_TYPE
       : String(body.batchType).trim().toLowerCase();
 
-  // Weekend batch flag. Missing / empty value falls back to false (older batches).
   let isWeekEndBatch = false;
   const rawWeekend = body.isWeekEndBatch;
 
@@ -197,6 +206,7 @@ function validateBatch(body) {
       status,
       batchType,
       isWeekEndBatch,
+      notes,
     },
   };
 }
@@ -292,13 +302,9 @@ async function findDuplicateName(
   return collection.findOne(filter);
 }
 
-
+// GET /api/batches
 export async function GET(request) {
   try {
-    // =========================================
-    // AUTHENTICATION
-    // =========================================
-
     const session = await getServerSession(authOptions);
 
     if (!session?.user) {
@@ -318,23 +324,15 @@ export async function GET(request) {
       );
     }
 
-    // =========================================
-    // QUERY PARAMETERS
-    // =========================================
-
     const { searchParams } = new URL(request.url);
 
     const id = searchParams.get("id");
     const status = searchParams.get("status");
     const courseId = searchParams.get("courseId");
     const batchType = searchParams.get("batchType");
-    const isWeekEndParam = searchParams.get("isWeekEndBatch"); // "true" | "false"
+    const isWeekEndParam = searchParams.get("isWeekEndBatch");
 
     const { collection } = await getCollection();
-
-    // =========================================
-    // VALIDATION
-    // =========================================
 
     if (id && !ObjectId.isValid(id)) {
       return NextResponse.json(
@@ -374,10 +372,6 @@ export async function GET(request) {
       );
     }
 
-    // =========================================
-    // BUILD FILTER
-    // =========================================
-
     const filter = {};
 
     if (id) {
@@ -393,7 +387,6 @@ export async function GET(request) {
     }
 
     // Trainer can only see assigned batches.
-    // Supports trainer IDs stored as strings or ObjectIds.
     if (isTrainer) {
       const trainerIds = [trainerId];
 
@@ -413,23 +406,17 @@ export async function GET(request) {
       ];
     }
 
-    // Older batches without batchType count as regular
     if (batchType === "special") {
       filter.batchType = "special";
     } else if (batchType === "regular") {
       filter.batchType = { $ne: "special" };
     }
 
-    // Older batches without isWeekEndBatch count as weekday batches
     if (isWeekEndParam === "true") {
       filter.isWeekEndBatch = true;
     } else if (isWeekEndParam === "false") {
       filter.isWeekEndBatch = { $ne: true };
     }
-
-    // =========================================
-    // COMMON SESSION PIPELINE
-    // =========================================
 
     const buildSessionPipeline = (sessionStatus, sortOrder) => [
       {
@@ -446,16 +433,12 @@ export async function GET(request) {
           },
         },
       },
-
       {
         $sort: sortOrder,
       },
-
       {
         $limit: 1,
       },
-
-      // TOOL LOOKUP
       {
         $lookup: {
           from: "tools",
@@ -483,8 +466,6 @@ export async function GET(request) {
           as: "toolDetails",
         },
       },
-
-      // TRAINER LOOKUP
       {
         $lookup: {
           from: "trainers",
@@ -537,38 +518,31 @@ export async function GET(request) {
           as: "trainerDetails",
         },
       },
-
-      // FORMAT SESSION
       {
         $project: {
           _id: 1,
           batchId: 1,
           date: 1,
-
           endDate: {
             $ifNull: ["$endDate", "$date"],
           },
-
           time: 1,
           toolId: 1,
           status: 1,
           notes: 1,
           completedAt: 1,
-
           toolName: {
             $ifNull: [
               { $arrayElemAt: ["$toolDetails.name", 0] },
               "N/A",
             ],
           },
-
           trainerName: {
             $ifNull: [
               { $arrayElemAt: ["$trainerDetails.name", 0] },
               "N/A",
             ],
           },
-
           trainerId: {
             $ifNull: [
               { $arrayElemAt: ["$trainerDetails._id", 0] },
@@ -579,20 +553,11 @@ export async function GET(request) {
       },
     ];
 
-    // =========================================
-    // FETCH BATCHES
-    // =========================================
-
     const batches = await collection
       .aggregate([
         {
           $match: filter,
         },
-
-        // =========================================
-        // STUDENT ASSIGNMENTS + FINANCIAL SUMMARY
-        // =========================================
-
         {
           $lookup: {
             from: "student_batch_assignments",
@@ -620,11 +585,6 @@ export async function GET(request) {
             as: "batchStudentAssignments",
           },
         },
-
-        // =========================================
-        // UPCOMING SESSION
-        // =========================================
-
         {
           $lookup: {
             from: "sessions",
@@ -641,11 +601,6 @@ export async function GET(request) {
             as: "upcomingSessions",
           },
         },
-
-        // =========================================
-        // ONGOING SESSION
-        // =========================================
-
         {
           $lookup: {
             from: "sessions",
@@ -662,11 +617,6 @@ export async function GET(request) {
             as: "ongoingSessions",
           },
         },
-
-        // =========================================
-        // COMPLETED SESSION
-        // =========================================
-
         {
           $lookup: {
             from: "sessions",
@@ -684,12 +634,6 @@ export async function GET(request) {
             as: "completedSessions",
           },
         },
-
-        // =========================================
-        // ADD SESSION DATA + DEFAULT BATCH TYPE
-        // + DEFAULT WEEKEND FLAG
-        // =========================================
-
         {
           $addFields: {
             latestUpcomingSession: {
@@ -698,21 +642,18 @@ export async function GET(request) {
                 null,
               ],
             },
-
             latestOngoingSession: {
               $ifNull: [
                 { $arrayElemAt: ["$ongoingSessions", 0] },
                 null,
               ],
             },
-
             latestCompletedSession: {
               $ifNull: [
                 { $arrayElemAt: ["$completedSessions", 0] },
                 null,
               ],
             },
-
             batchType: {
               $cond: [
                 { $eq: ["$batchType", "special"] },
@@ -720,18 +661,11 @@ export async function GET(request) {
                 DEFAULT_BATCH_TYPE,
               ],
             },
-
-            // Always return a real boolean, even for older documents
             isWeekEndBatch: {
               $eq: ["$isWeekEndBatch", true],
             },
           },
         },
-
-        // =========================================
-        // SORT BATCHES
-        // =========================================
-
         {
           $sort: {
             createdAt: -1,
@@ -739,11 +673,6 @@ export async function GET(request) {
         },
       ])
       .toArray();
-
-    // =========================================
-    // CALCULATE STUDENT + FINANCIAL SUMMARY
-    // Same payment logic as Batch Details API
-    // =========================================
 
     const enrichedBatches = batches.map((batch) => {
       const assignments = batch.batchStudentAssignments || [];
@@ -795,13 +724,9 @@ export async function GET(request) {
 
       return {
         ...batchData,
-
-        // Student counts
         studentCount: assignments.length,
         newStudentCount,
         oldStudentCount,
-
-        // Financial summary
         financials: isTrainer
           ? undefined
           : {
@@ -811,10 +736,6 @@ export async function GET(request) {
             },
       };
     });
-
-    // =========================================
-    // SINGLE BATCH RESPONSE
-    // =========================================
 
     if (id) {
       if (!enrichedBatches.length) {
@@ -832,10 +753,6 @@ export async function GET(request) {
         data: enrichedBatches[0],
       });
     }
-
-    // =========================================
-    // ALL BATCHES RESPONSE
-    // =========================================
 
     return NextResponse.json({
       success: true,
@@ -860,9 +777,7 @@ export async function GET(request) {
   }
 }
 
-
 // POST /api/batches
-
 export async function POST(request) {
   try {
     const body = await request.json();
@@ -913,7 +828,6 @@ export async function POST(request) {
 
     const now = new Date();
 
-    // batchData already includes the validated batchType and isWeekEndBatch
     const batch = {
       ...batchData,
       studentIds: [],
@@ -948,7 +862,6 @@ export async function POST(request) {
 }
 
 // PATCH /api/batches?id=BATCH_ID
-
 export async function PATCH(request) {
   try {
     const { searchParams } = new URL(request.url);
@@ -983,7 +896,7 @@ export async function PATCH(request) {
 
     const body = await request.json();
 
-    // Status-only updates (batch type and weekend flag are left untouched)
+    // Status-only updates leave all other fields untouched.
     const suppliedKeys = Object.keys(body);
     const statusOnly =
       suppliedKeys.length === 1 &&
@@ -1021,7 +934,6 @@ export async function PATCH(request) {
       });
     }
 
-    // Merge existing data with incoming data
     const mergedBody = {
       ...existing,
       ...body,
@@ -1035,12 +947,14 @@ export async function PATCH(request) {
         body.toolTrainerAssignments ??
         existing.toolTrainerAssignments,
       status: body.status ?? existing.status,
-      // Keep the saved type if none is sent; old batches default to "regular"
       batchType:
         body.batchType ?? existing.batchType ?? DEFAULT_BATCH_TYPE,
-      // Keep the saved flag if none is sent; old batches default to false
       isWeekEndBatch:
         body.isWeekEndBatch ?? existing.isWeekEndBatch ?? false,
+
+      // Preserve existing notes when omitted.
+      // Sending an empty string clears the notes.
+      notes: body.notes ?? existing.notes ?? "",
     };
 
     const validation = validateBatch(mergedBody);
@@ -1121,7 +1035,6 @@ export async function PATCH(request) {
 }
 
 // DELETE /api/batches?id=BATCH_ID
-
 export async function DELETE(request) {
   try {
     const { searchParams } = new URL(request.url);
