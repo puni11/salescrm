@@ -30,6 +30,19 @@ const isValidDate = (value) =>
 const normalizePhone = (value = "") =>
   String(value).replace(/\D/g, "").slice(-10);
 
+const getLeadPhone = (lead) => {
+  const phone10 = normalizePhone(lead?.phone10);
+  const phone = normalizePhone(lead?.phone);
+
+  // Prefer phone10 only when it contains exactly 10 digits.
+  if (phone10.length === 10) return phone10;
+
+  // Fall back to the original phone field.
+  if (phone.length === 10) return phone;
+
+  return phone10 || phone;
+};
+
 const extractList = (result) => {
   const candidates = [
     result?.users,
@@ -141,9 +154,7 @@ const buildCounsellorMap = (leads) => {
   const map = new Map();
 
   for (const lead of leads) {
-    const phone = normalizePhone(
-      lead.phone10 || lead.phone
-    );
+    const phone = getLeadPhone(lead);
 
     if (!phone) continue;
 
@@ -311,9 +322,7 @@ export async function GET(request) {
       assignedPhoneNumbers = new Set();
 
       for (const lead of assignedLeads) {
-        const phone = normalizePhone(
-          lead.phone10 || lead.phone
-        );
+        const phone = getLeadPhone(lead);
 
         if (phone) {
           assignedPhoneNumbers.add(phone);
@@ -503,34 +512,32 @@ export async function GET(request) {
 
       if (phoneNumbers.length > 0) {
         const matchedLeads = await leadsCollection
-          .find(
-            {
-              $or: [
-                {
-                  phone10: {
-                    $in: phoneNumbers,
-                  },
-                },
-                {
-                  phone: {
-                    $in: phoneNumbers,
-                  },
-                },
-              ],
-            },
-            {
-              projection: {
-                phone: 1,
-                phone10: 1,
-                assignedTo: 1,
-              },
-            }
-          )
-          .toArray();
+  .find(
+    {
+      $or: [
+        {
+          phone10: {
+            $in: phoneNumbers,
+          },
+        },
+        ...phoneNumbers.map((phone) => ({
+          phone: {
+            $regex: `${phone}$`,
+          },
+        })),
+      ],
+    },
+    {
+      projection: {
+        phone: 1,
+        phone10: 1,
+        assignedTo: 1,
+      },
+    }
+  )
+  .toArray();
 
-        counsellorNameByPhone = buildCounsellorMap(
-          matchedLeads
-        );
+counsellorNameByPhone = buildCounsellorMap(matchedLeads);
       }
     }
 

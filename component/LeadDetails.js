@@ -402,6 +402,171 @@ function DemoRequestModal({ lead, onClose, onSuccess }) {
 }
 
 
+// Replace the existing LeadBatchAssignmentModal in your LeadDetails file with
+// everything below (SearchSelect + LeadBatchAssignmentModal).
+// Uses Check, ChevronDown and X from lucide-react, which the file already imports.
+
+const inr = (value) => `₹${Number(value || 0).toLocaleString("en-IN")}`;
+
+/**
+ * Notion-style searchable select.
+ * options: [{ value, label, sublabel?, right? }]
+ */
+function SearchSelect({
+  options,
+  value,
+  onChange,
+  placeholder = "Select…",
+  searchPlaceholder = "Search…",
+  emptyText = "No results",
+  disabled = false,
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [active, setActive] = useState(0);
+
+  const selected = options.find((o) => String(o.value) === String(value));
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return options;
+    return options.filter((o) =>
+      `${o.label} ${o.sublabel || ""}`.toLowerCase().includes(q)
+    );
+  }, [options, query]);
+
+  const close = () => {
+    setOpen(false);
+    setQuery("");
+  };
+
+  const pick = (option) => {
+    onChange(String(option.value));
+    close();
+  };
+
+  const onKeyDown = (event) => {
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      setActive((i) => Math.min(i + 1, filtered.length - 1));
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      setActive((i) => Math.max(i - 1, 0));
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      if (filtered[active]) pick(filtered[active]);
+    } else if (event.key === "Escape") {
+      event.stopPropagation();
+      close();
+    }
+  };
+
+  return (
+    <div className="relative">
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={() => {
+          setOpen((o) => !o);
+          setActive(0);
+        }}
+        className="flex w-full items-center justify-between gap-2 rounded-lg border border-[#E3E2E0] bg-white px-3 py-2.5 text-left text-sm outline-none hover:bg-[#FBFBFA] focus-visible:border-[#2383E2] disabled:cursor-not-allowed disabled:opacity-50"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+      >
+        <span className="min-w-0 flex-1">
+          {selected ? (
+            <>
+              <span className="block truncate text-[#37352F]">{selected.label}</span>
+              {selected.sublabel && (
+                <span className="block truncate text-xs text-[#9B9A97]">{selected.sublabel}</span>
+              )}
+            </>
+          ) : (
+            <span className="text-[#9B9A97]">{placeholder}</span>
+          )}
+        </span>
+        {selected?.right && (
+          <span className="shrink-0 text-xs font-medium text-[#37352F]">{selected.right}</span>
+        )}
+        <ChevronDown
+          size={15}
+          className={`shrink-0 text-[#9B9A97] transition-transform ${open ? "rotate-180" : ""}`}
+        />
+      </button>
+
+      {open && (
+        <>
+          <button
+            type="button"
+            aria-label="Close list"
+            className="fixed inset-0 z-[220] cursor-default"
+            onClick={close}
+          />
+          <div
+            className="absolute left-0 right-0 z-[230] mt-1 overflow-hidden rounded-lg border border-[#E9E9E7] bg-white"
+            style={{ boxShadow: menuShadow }}
+          >
+            <div className="flex items-center gap-2 border-b border-[#EEEEEB] px-3 py-2">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#9B9A97" strokeWidth="1.6" aria-hidden="true">
+                <circle cx="7" cy="7" r="5" />
+                <path d="m11 11 3.5 3.5" strokeLinecap="round" />
+              </svg>
+              <input
+                autoFocus
+                value={query}
+                onChange={(event) => {
+                  setQuery(event.target.value);
+                  setActive(0);
+                }}
+                onKeyDown={onKeyDown}
+                placeholder={searchPlaceholder}
+                className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-[#C7C6C3]"
+              />
+            </div>
+
+            <ul role="listbox" className="max-h-60 overflow-y-auto py-1">
+              {filtered.length === 0 ? (
+                <li className="px-3 py-3 text-center text-sm text-[#9B9A97]">{emptyText}</li>
+              ) : (
+                filtered.map((option, index) => {
+                  const isSelected = String(option.value) === String(value);
+                  return (
+                    <li
+                      key={option.value}
+                      role="option"
+                      aria-selected={isSelected}
+                      onMouseDown={(event) => {
+                        event.preventDefault();
+                        pick(option);
+                      }}
+                      onMouseEnter={() => setActive(index)}
+                      className={`mx-1 flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm ${
+                        active === index ? "bg-[rgba(55,53,47,0.06)]" : ""
+                      }`}
+                    >
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[#37352F]">{option.label}</span>
+                        {option.sublabel && (
+                          <span className="block truncate text-xs text-[#9B9A97]">{option.sublabel}</span>
+                        )}
+                      </span>
+                      {option.right && (
+                        <span className="shrink-0 text-xs text-[#787774]">{option.right}</span>
+                      )}
+                      {isSelected && <Check size={14} className="shrink-0 text-[#2383E2]" />}
+                    </li>
+                  );
+                })
+              )}
+            </ul>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 function LeadBatchAssignmentModal({ lead, onClose, onSuccess }) {
   const [batches, setBatches] = useState([]);
   const [existingAssignments, setExistingAssignments] = useState([]);
@@ -414,6 +579,14 @@ function LeadBatchAssignmentModal({ lead, onClose, onSuccess }) {
   const [paymentDate, setPaymentDate] = useState(
     new Date().toISOString().slice(0, 10)
   );
+
+  // Certification
+  const [certifications, setCertifications] = useState([]);
+  const [certificationsError, setCertificationsError] = useState("");
+  const [studentCertifications, setStudentCertifications] = useState([]);
+  const [certIncluded, setCertIncluded] = useState(false);
+  const [certificationId, setCertificationId] = useState("");
+
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -423,22 +596,46 @@ function LeadBatchAssignmentModal({ lead, onClose, onSuccess }) {
     (batch) => String(batch.id || batch._id) === String(selectedBatchId)
   );
 
-  const selectedTools = useMemo(() => {
-    if (!selectedBatch || !Array.isArray(selectedBatch.tools)) return [];
-    return selectedBatch.tools.filter((tool) =>
-      selectedToolIds.includes(String(tool.id || tool._id))
-    );
-  }, [selectedBatch, selectedToolIds]);
+  const selectedCertification = certifications.find(
+    (c) => String(c.id) === String(certificationId)
+  );
 
-  const assignedToolTrainers = Array.isArray(
-    selectedBatch?.toolTrainerAssignments
-  )
+  const batchOptions = useMemo(
+    () =>
+      batches.map((batch) => ({
+        value: String(batch.id || batch._id),
+        label: batch.name || "Untitled batch",
+        sublabel: [
+          batch.courseName,
+          batch.startingDate
+            ? `Starts ${new Date(batch.startingDate).toLocaleDateString("en-IN")}`
+            : null,
+          batch.status,
+        ]
+          .filter(Boolean)
+          .join(" · "),
+        right: batch.fee !== undefined && batch.fee !== null ? inr(batch.fee) : undefined,
+      })),
+    [batches]
+  );
+
+  const certificationOptions = useMemo(
+    () =>
+      certifications.map((c) => ({
+        value: c.id,
+        label: c.name,
+        sublabel: c.mrp > c.landingPrice ? `MRP ${inr(c.mrp)}` : undefined,
+        right: inr(c.landingPrice),
+      })),
+    [certifications]
+  );
+
+  const assignedToolTrainers = Array.isArray(selectedBatch?.toolTrainerAssignments)
     ? selectedBatch.toolTrainerAssignments
     : [];
 
   const currentAssignment = existingAssignments.find(
-    (assignment) =>
-      String(assignment.batchId) === String(selectedBatchId)
+    (assignment) => String(assignment.batchId) === String(selectedBatchId)
   );
 
   const paymentHistory = Array.isArray(currentAssignment?.payments)
@@ -452,6 +649,10 @@ function LeadBatchAssignmentModal({ lead, onClose, onSuccess }) {
 
   const remaining = Math.max(0, Number(totalFee || 0) - alreadyPaid);
 
+  const certPrice = certIncluded && selectedCertification ? Number(selectedCertification.landingPrice) : 0;
+  const feeBelowCert = certIncluded && selectedCertification && totalFee !== "" && Number(totalFee) < certPrice;
+
+  // Initial load: batches + students, active certifications, this student's certifications
   useEffect(() => {
     let active = true;
 
@@ -460,58 +661,53 @@ function LeadBatchAssignmentModal({ lead, onClose, onSuccess }) {
       setError("");
 
       try {
-        const response = await fetch("/api/student-batch-assignments", {
-          method: "GET",
-          cache: "no-store",
-        });
-        const result = await response.json();
+        const [batchRes, certRes, studentCertRes] = await Promise.all([
+          fetch("/api/student-batch-assignments", { cache: "no-store" }),
+          fetch("/api/certifications/active", { cache: "no-store" }).catch(() => null),
+          leadId
+            ? fetch(`/api/student-certifications?studentId=${leadId}`, { cache: "no-store" }).catch(() => null)
+            : null,
+        ]);
 
-        if (!response.ok || result.success === false) {
-          throw new Error(
-            result.message || result.error || "Unable to load batches."
-          );
+        const result = await batchRes.json();
+        if (!batchRes.ok || result.success === false) {
+          throw new Error(result.message || result.error || "Unable to load batches.");
         }
 
         const data = result.data || result;
         const batchList = Array.isArray(data.batches) ? data.batches : [];
         const studentList = Array.isArray(data.students) ? data.students : [];
-
         const matchedStudent = studentList.find(
-          (student) =>
-            String(student.id || student._id) === leadId
+          (student) => String(student.id || student._id) === leadId
         );
+
+        // Certifications are optional; a failure here shouldn't block assignment
+        let certList = [];
+        if (certRes) {
+          const certJson = await certRes.json().catch(() => ({}));
+          if (certRes.ok && certJson.success) certList = certJson.data;
+          else setCertificationsError(certJson.message || "Couldn't load certifications.");
+        } else {
+          setCertificationsError("Couldn't load certifications.");
+        }
+
+        let studentCertList = [];
+        if (studentCertRes) {
+          const scJson = await studentCertRes.json().catch(() => ({}));
+          if (studentCertRes.ok && scJson.success) studentCertList = scJson.data;
+        }
 
         if (!active) return;
 
         setBatches(batchList);
+        setCertifications(certList);
+        setStudentCertifications(studentCertList);
         setExistingAssignments(
-          Array.isArray(matchedStudent?.batchAssignments)
-            ? matchedStudent.batchAssignments
-            : []
+          Array.isArray(matchedStudent?.batchAssignments) ? matchedStudent.batchAssignments : []
         );
 
         if (batchList.length) {
-          const firstBatch = batchList[0];
-          const firstBatchId = String(firstBatch.id || firstBatch._id);
-          setSelectedBatchId(firstBatchId);
-
-          const existing = matchedStudent?.batchAssignments?.find(
-            (assignment) => String(assignment.batchId) === firstBatchId
-          );
-
-          if (existing) {
-            setMode(existing.mode || "full_course");
-            setSelectedToolIds(
-              Array.isArray(existing.toolIds)
-                ? existing.toolIds.map(String)
-                : []
-            );
-            setTotalFee(String(existing.totalFee ?? firstBatch.fee ?? ""));
-            setNotes(existing.notes || "");
-          } else {
-            setTotalFee(String(firstBatch.fee ?? ""));
-            setNotes("");
-          }
+          setSelectedBatchId(String(batchList[0].id || batchList[0]._id));
         }
       } catch (err) {
         if (active) setError(err.message || "Unable to load batch details.");
@@ -521,32 +717,31 @@ function LeadBatchAssignmentModal({ lead, onClose, onSuccess }) {
     }
 
     loadAssignmentData();
-
     return () => {
       active = false;
     };
   }, [leadId]);
 
+  // When the batch changes, load that batch's saved values (or defaults)
   useEffect(() => {
     if (!selectedBatch) return;
 
     const existing = existingAssignments.find(
-      (assignment) =>
-        String(assignment.batchId) === String(selectedBatchId)
+      (assignment) => String(assignment.batchId) === String(selectedBatchId)
     );
 
     setMode(existing?.mode || "full_course");
-    setSelectedToolIds(
-      Array.isArray(existing?.toolIds)
-        ? existing.toolIds.map(String)
-        : []
-    );
-    setTotalFee(
-      String(existing?.totalFee ?? selectedBatch.fee ?? "")
-    );
+    setSelectedToolIds(Array.isArray(existing?.toolIds) ? existing.toolIds.map(String) : []);
+    setTotalFee(String(existing?.totalFee ?? selectedBatch.fee ?? ""));
     setPaymentAmount("");
     setNotes(existing?.notes || "");
-  }, [selectedBatchId, selectedBatch, existingAssignments]);
+
+    const savedCert = studentCertifications.find(
+      (record) => String(record.batchId) === String(selectedBatchId)
+    );
+    setCertIncluded(Boolean(savedCert));
+    setCertificationId(savedCert ? String(savedCert.certificationId) : "");
+  }, [selectedBatchId, selectedBatch, existingAssignments, studentCertifications]);
 
   const toggleTool = (toolId) => {
     setSelectedToolIds((previous) =>
@@ -556,54 +751,78 @@ function LeadBatchAssignmentModal({ lead, onClose, onSuccess }) {
     );
   };
 
+  // Saves or clears the certification for this student + batch.
+  // Runs before the batch assignment because it is safe to repeat.
+  const syncCertification = async () => {
+    const savedCert = studentCertifications.find(
+      (record) => String(record.batchId) === String(selectedBatchId)
+    );
+
+    if (certIncluded) {
+      if (savedCert && String(savedCert.certificationId) === String(certificationId)) return;
+
+      const response = await fetch("/api/student-certifications", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          studentId: leadId,
+          batchId: selectedBatchId,
+          certificationId,
+        }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) {
+        throw new Error(result.message || "Unable to save certification.");
+      }
+      setStudentCertifications((list) => [
+        ...list.filter((r) => String(r.batchId) !== String(selectedBatchId)),
+        result.data,
+      ]);
+    } else if (savedCert) {
+      const response = await fetch(
+        `/api/student-certifications?studentId=${leadId}&batchId=${selectedBatchId}`,
+        { method: "DELETE" }
+      );
+      const result = await response.json();
+      if (!response.ok || !result.success) {
+        throw new Error(result.message || "Unable to remove certification.");
+      }
+      setStudentCertifications((list) =>
+        list.filter((r) => String(r.batchId) !== String(selectedBatchId))
+      );
+    }
+  };
+
   const handleAssign = async (event) => {
     event.preventDefault();
     setError("");
 
-    if (!leadId) {
-      setError("Lead ID is missing.");
-      return;
+    if (!leadId) return setError("Lead ID is missing.");
+    if (!selectedBatchId) return setError("Please select a batch.");
+    if (mode === "selected_tools" && selectedToolIds.length === 0) {
+      return setError("Please select at least one tool.");
     }
-
-    if (!selectedBatchId) {
-      setError("Please select a batch.");
-      return;
-    }
-
-    if (
-      mode === "selected_tools" &&
-      selectedToolIds.length === 0
-    ) {
-      setError("Please select at least one tool.");
-      return;
+    if (certIncluded && !certificationId) {
+      return setError("Select a certification, or choose No.");
     }
 
     const fee = Number(totalFee);
     const payment = Number(paymentAmount || 0);
 
     if (typeof notes !== "string" || notes.length > 2000) {
-      setError("Notes cannot exceed 2000 characters.");
-      return;
+      return setError("Notes cannot exceed 2000 characters.");
     }
-
-    if (!Number.isFinite(fee) || fee < 0) {
-      setError("Enter a valid total fee.");
-      return;
-    }
-
-    if (!Number.isFinite(payment) || payment < 0) {
-      setError("Enter a valid payment amount.");
-      return;
-    }
-
+    if (!Number.isFinite(fee) || fee < 0) return setError("Enter a valid total fee.");
+    if (!Number.isFinite(payment) || payment < 0) return setError("Enter a valid payment amount.");
     if (payment > Math.max(0, fee - alreadyPaid)) {
-      setError("Payment cannot be greater than the remaining balance.");
-      return;
+      return setError("Payment cannot be greater than the remaining balance.");
     }
 
     setSaving(true);
 
     try {
+      await syncCertification();
+
       const response = await fetch("/api/student-batch-assignments", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -622,9 +841,7 @@ function LeadBatchAssignmentModal({ lead, onClose, onSuccess }) {
       const result = await response.json();
 
       if (!response.ok || result.success === false) {
-        throw new Error(
-          result.message || result.error || "Batch assignment failed."
-        );
+        throw new Error(result.message || result.error || "Batch assignment failed.");
       }
 
       onSuccess?.(result);
@@ -640,9 +857,7 @@ function LeadBatchAssignmentModal({ lead, onClose, onSuccess }) {
       <div className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl bg-white shadow-xl">
         <div className="flex items-center justify-between border-b border-[#EBEBE8] px-5 py-4">
           <div>
-            <h3 className="text-base font-semibold text-[#37352F]">
-              Assign Batch
-            </h3>
+            <h3 className="text-base font-semibold text-[#37352F]">Assign Batch</h3>
             <p className="mt-0.5 text-xs text-[#9B9A97]">
               Assigning batch to {lead?.name || "this lead"}
             </p>
@@ -678,41 +893,28 @@ function LeadBatchAssignmentModal({ lead, onClose, onSuccess }) {
                   </div>
                 ) : (
                   <>
+                    {/* Batch (searchable) */}
                     <div>
                       <label className="mb-1.5 block text-sm font-medium text-[#37352F]">
                         Select batch
                       </label>
-                      <select
+                      <SearchSelect
+                        options={batchOptions}
                         value={selectedBatchId}
-                        onChange={(event) =>
-                          setSelectedBatchId(event.target.value)
-                        }
-                        className="w-full rounded-lg border border-[#E3E2E0] bg-white px-3 py-2.5 text-sm outline-none focus:border-[#2383E2]"
-                      >
-                        {batches.map((batch) => {
-                          const id = String(batch.id || batch._id);
-                          return (
-                            <option key={id} value={id}>
-                              {batch.name || "Untitled batch"}
-                              {batch.courseName ? ` — ${batch.courseName}` : ""}
-                              {batch.startingDate
-                                ? ` (${new Date(batch.startingDate).toLocaleDateString("en-IN")})`
-                                : ""}
-                            </option>
-                          );
-                        })}
-                      </select>
-                      {selectedBatch?.status && (
+                        onChange={setSelectedBatchId}
+                        placeholder="Choose a batch"
+                        searchPlaceholder="Search by batch or course name"
+                        emptyText="No batches match"
+                      />
+                      {currentAssignment && (
                         <p className="mt-1 text-xs text-[#9B9A97]">
-                          Batch status: {selectedBatch.status}
+                          Already assigned to this batch. Saving will update it.
                         </p>
                       )}
                     </div>
 
                     <div>
-                      <p className="mb-2 text-sm font-medium text-[#37352F]">
-                        Assignment type
-                      </p>
+                      <p className="mb-2 text-sm font-medium text-[#37352F]">Assignment type</p>
                       <div className="grid grid-cols-2 gap-2">
                         {[
                           { value: "full_course", label: "Full course" },
@@ -737,22 +939,14 @@ function LeadBatchAssignmentModal({ lead, onClose, onSuccess }) {
                     {mode === "selected_tools" && (
                       <div>
                         <div className="mb-2 flex items-center justify-between">
-                          <p className="text-sm font-medium text-[#37352F]">
-                            Select tools
-                          </p>
-                          <span className="text-xs text-[#9B9A97]">
-                            {selectedToolIds.length} selected
-                          </span>
+                          <p className="text-sm font-medium text-[#37352F]">Select tools</p>
+                          <span className="text-xs text-[#9B9A97]">{selectedToolIds.length} selected</span>
                         </div>
-                        {Array.isArray(selectedBatch?.tools) &&
-                        selectedBatch.tools.length ? (
+                        {Array.isArray(selectedBatch?.tools) && selectedBatch.tools.length ? (
                           <div className="grid gap-2 sm:grid-cols-2">
                             {selectedBatch.tools.map((tool) => {
                               const id = String(tool.id || tool._id);
-                              const trainer = assignedToolTrainers.find(
-                                (item) =>
-                                  String(item.toolId) === id
-                              );
+                              const trainer = assignedToolTrainers.find((item) => String(item.toolId) === id);
                               return (
                                 <label
                                   key={id}
@@ -790,23 +984,14 @@ function LeadBatchAssignmentModal({ lead, onClose, onSuccess }) {
                       Array.isArray(selectedBatch?.tools) &&
                       selectedBatch.tools.length > 0 && (
                         <div className="rounded-lg bg-[#F7F7F5] p-3">
-                          <p className="mb-2 text-xs font-medium text-[#787774]">
-                            Included tools and trainers
-                          </p>
+                          <p className="mb-2 text-xs font-medium text-[#787774]">Included tools and trainers</p>
                           <div className="space-y-1.5">
                             {selectedBatch.tools.map((tool) => {
                               const id = String(tool.id || tool._id);
-                              const trainer = assignedToolTrainers.find(
-                                (item) => String(item.toolId) === id
-                              );
+                              const trainer = assignedToolTrainers.find((item) => String(item.toolId) === id);
                               return (
-                                <div
-                                  key={id}
-                                  className="flex items-center justify-between gap-3 text-sm"
-                                >
-                                  <span className="text-[#37352F]">
-                                    {tool.name || "Unnamed tool"}
-                                  </span>
+                                <div key={id} className="flex items-center justify-between gap-3 text-sm">
+                                  <span className="text-[#37352F]">{tool.name || "Unnamed tool"}</span>
                                   <span className="text-xs text-[#9B9A97]">
                                     {trainer?.trainerName || "Trainer not assigned"}
                                   </span>
@@ -817,11 +1002,74 @@ function LeadBatchAssignmentModal({ lead, onClose, onSuccess }) {
                         </div>
                       )}
 
+                    {/* Certification (before total fee) */}
+                    <div className="rounded-lg border border-[#E6E6E3] p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-sm font-medium text-[#37352F]">
+                          Is certification price included?
+                        </p>
+                        <div className="inline-flex rounded-lg bg-[#F1F1EF] p-0.5" role="radiogroup">
+                          {[
+                            { value: true, label: "Yes" },
+                            { value: false, label: "No" },
+                          ].map((option) => (
+                            <button
+                              key={option.label}
+                              type="button"
+                              role="radio"
+                              aria-checked={certIncluded === option.value}
+                              onClick={() => {
+                                setCertIncluded(option.value);
+                                if (!option.value) setCertificationId("");
+                              }}
+                              className={`rounded-md px-3 py-1 text-sm transition-colors ${
+                                certIncluded === option.value
+                                  ? "bg-white font-medium text-[#37352F] shadow-sm"
+                                  : "text-[#787774] hover:text-[#37352F]"
+                              }`}
+                            >
+                              {option.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {certIncluded && (
+                        <div className="mt-3">
+                          {certificationsError ? (
+                            <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
+                              {certificationsError}
+                            </p>
+                          ) : certifications.length === 0 ? (
+                            <p className="rounded-lg border border-dashed border-[#D9D9D5] p-3 text-sm text-[#9B9A97]">
+                              No active certifications. Ask an admin to add one.
+                            </p>
+                          ) : (
+                            <>
+                              <SearchSelect
+                                options={certificationOptions}
+                                value={certificationId}
+                                onChange={setCertificationId}
+                                placeholder="Choose a certification"
+                                searchPlaceholder="Search certifications"
+                                emptyText="No certifications match"
+                              />
+                              {selectedCertification && (
+                                <p className={`mt-1.5 text-xs ${feeBelowCert ? "text-[#D9730D]" : "text-[#9B9A97]"}`}>
+                                  {feeBelowCert
+                                    ? `Total fee is lower than the certification landing price (${inr(certPrice)}).`
+                                    : `${inr(certPrice)} of the total fee goes to this certification.`}
+                                </p>
+                              )}
+                            </>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
                     <div className="grid gap-3 sm:grid-cols-2">
                       <div>
-                        <label className="mb-1.5 block text-sm font-medium text-[#37352F]">
-                          Total fee
-                        </label>
+                        <label className="mb-1.5 block text-sm font-medium text-[#37352F]">Total fee</label>
                         <input
                           type="number"
                           min="0"
@@ -833,18 +1081,14 @@ function LeadBatchAssignmentModal({ lead, onClose, onSuccess }) {
                         />
                       </div>
                       <div>
-                        <label className="mb-1.5 block text-sm font-medium text-[#37352F]">
-                          Payment amount
-                        </label>
+                        <label className="mb-1.5 block text-sm font-medium text-[#37352F]">Payment amount</label>
                         <input
                           type="number"
                           min="0"
                           max={remaining}
                           step="0.01"
                           value={paymentAmount}
-                          onChange={(event) =>
-                            setPaymentAmount(event.target.value)
-                          }
+                          onChange={(event) => setPaymentAmount(event.target.value)}
                           className="w-full rounded-lg border border-[#E3E2E0] px-3 py-2.5 text-sm outline-none focus:border-[#2383E2]"
                           placeholder="0"
                         />
@@ -852,9 +1096,7 @@ function LeadBatchAssignmentModal({ lead, onClose, onSuccess }) {
                     </div>
 
                     <div>
-                      <label className="mb-1.5 block text-sm font-medium text-[#37352F]">
-                        Payment date
-                      </label>
+                      <label className="mb-1.5 block text-sm font-medium text-[#37352F]">Payment date</label>
                       <input
                         type="date"
                         value={paymentDate}
@@ -865,12 +1107,8 @@ function LeadBatchAssignmentModal({ lead, onClose, onSuccess }) {
 
                     <div>
                       <div className="mb-1.5 flex items-center justify-between">
-                        <label className="block text-sm font-medium text-[#37352F]">
-                          Student notes
-                        </label>
-                        <span className="text-xs text-[#9B9A97]">
-                          {notes.length}/2000
-                        </span>
+                        <label className="block text-sm font-medium text-[#37352F]">Student notes</label>
+                        <span className="text-xs text-[#9B9A97]">{notes.length}/2000</span>
                       </div>
                       <textarea
                         value={notes}
@@ -885,32 +1123,31 @@ function LeadBatchAssignmentModal({ lead, onClose, onSuccess }) {
                       </p>
                     </div>
 
-                    <div className="grid grid-cols-3 gap-2 rounded-lg bg-[#F7F7F5] p-3">
-                      <div>
-                        <p className="text-xs text-[#9B9A97]">Total fee</p>
-                        <p className="mt-1 text-sm font-semibold text-[#37352F]">
-                          ₹{Number(totalFee || 0).toLocaleString("en-IN")}
-                        </p>
+                    <div className="rounded-lg bg-[#F7F7F5] p-3">
+                      <div className="grid grid-cols-3 gap-2">
+                        <div>
+                          <p className="text-xs text-[#9B9A97]">Total fee</p>
+                          <p className="mt-1 text-sm font-semibold text-[#37352F]">{inr(totalFee)}</p>
+                        </div>
+                        <div>
+                          <p className="text-xs text-[#9B9A97]">Paid</p>
+                          <p className="mt-1 text-sm font-semibold text-[#0F7B6C]">{inr(alreadyPaid)}</p>
+                        </div>
+                        <div>
+                          <p className="text-xs text-[#9B9A97]">Balance</p>
+                          <p className="mt-1 text-sm font-semibold text-[#37352F]">{inr(remaining)}</p>
+                        </div>
                       </div>
-                      <div>
-                        <p className="text-xs text-[#9B9A97]">Paid</p>
-                        <p className="mt-1 text-sm font-semibold text-[#0F7B6C]">
-                          ₹{alreadyPaid.toLocaleString("en-IN")}
+                      {certIncluded && selectedCertification && (
+                        <p className="mt-2 border-t border-[#E9E9E7] pt-2 text-xs text-[#787774]">
+                          Includes {selectedCertification.name} at {inr(certPrice)}
                         </p>
-                      </div>
-                      <div>
-                        <p className="text-xs text-[#9B9A97]">Balance</p>
-                        <p className="mt-1 text-sm font-semibold text-[#37352F]">
-                          ₹{remaining.toLocaleString("en-IN")}
-                        </p>
-                      </div>
+                      )}
                     </div>
 
                     {paymentHistory.length > 0 && (
                       <div>
-                        <p className="mb-2 text-sm font-medium text-[#37352F]">
-                          Payment history
-                        </p>
+                        <p className="mb-2 text-sm font-medium text-[#37352F]">Payment history</p>
                         <div className="overflow-hidden rounded-lg border border-[#E6E6E3]">
                           {paymentHistory.map((payment, index) => (
                             <div
@@ -919,14 +1156,10 @@ function LeadBatchAssignmentModal({ lead, onClose, onSuccess }) {
                             >
                               <span className="text-[#787774]">
                                 {payment.paidAt || payment.paymentDate
-                                  ? new Date(
-                                      payment.paidAt || payment.paymentDate
-                                    ).toLocaleDateString("en-IN")
+                                  ? new Date(payment.paidAt || payment.paymentDate).toLocaleDateString("en-IN")
                                   : `Payment ${index + 1}`}
                               </span>
-                              <span className="font-medium text-[#37352F]">
-                                ₹{Number(payment.amount || 0).toLocaleString("en-IN")}
-                              </span>
+                              <span className="font-medium text-[#37352F]">{inr(payment.amount)}</span>
                             </div>
                           ))}
                         </div>

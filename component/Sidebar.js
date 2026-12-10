@@ -279,6 +279,8 @@ export default function Sidebar({ session, collapsed, setCollapsed }) {
   ...((isAdmin) ? [
     { href: "/financial/report", label: "Monthly Report", active: pathname === "/financial/report" },
     { href: "/financial/monthly-targets", label: "Target Config", active: pathname === "/financial/monthly-targets" },
+    { href: "/certification", label: "Certification Pricing", active: pathname === "/certification" },
+    { href: "/vendors", label: "Vendors Management", active: pathname === "/vendors" }
   ] : []),
 ]}
           />}

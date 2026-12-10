@@ -476,7 +476,7 @@ export async function GET(request, { params }) {
     const formattedBatch = {
       id: str(batch._id),
       name: batch.name || "",
-
+      notes:batch.notes || "",
       courseId: str(batch.courseId),
       courseName: course?.name || "Unknown course",
 

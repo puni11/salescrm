@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   AlertCircle,
   Check,
@@ -8,14 +8,12 @@ import {
   Loader2,
   Megaphone,
   Phone,
+  RefreshCw,
   Send,
   Users,
   Video,
   X,
 } from "lucide-react";
-
-// Same key the Leads page reads approved templates from.
-const WHATSAPP_TEMPLATE_STORAGE_KEY = "whatsapp-approved-templates-v1";
 
 const FIELD_OPTIONS = [
   ["name", "Name"],
@@ -39,21 +37,84 @@ export default function BulkWhatsAppModal({ recipients, onClose, onDone }) {
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
   const [results, setResults] = useState(null);
+  const [loadingTemplates, setLoadingTemplates] = useState(true);
+  const [templateFetchError, setTemplateFetchError] = useState("");
 
-  useEffect(() => {
+  // Fetch the latest approved templates from the same API used by YourTemplates.
+  // Pagination is followed so approved templates beyond the first page are included.
+  const fetchTemplates = useCallback(async () => {
     try {
-      const saved = localStorage.getItem(WHATSAPP_TEMPLATE_STORAGE_KEY);
-      if (!saved) return;
-      const parsed = JSON.parse(saved);
-      const list = Array.isArray(parsed) ? parsed : parsed.templates || [];
-      setTemplates(
-        list.filter((t) => String(t.status || "").toUpperCase() === "APPROVED")
+      setLoadingTemplates(true);
+      setTemplateFetchError("");
+
+      const allTemplates = [];
+      let currentPage = 1;
+      let lastPage = 1;
+
+      do {
+        const params = new URLSearchParams({
+          page: String(currentPage),
+          per_page: "100",
+          status: "APPROVED",
+        });
+
+        const response = await fetch(`/api/whatsapp/templates?${params.toString()}`, {
+          method: "GET",
+          cache: "no-store",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+        });
+
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          throw new Error(result?.message || "Unable to fetch WhatsApp templates");
+        }
+
+        // Supports { data: [...] }, { data: { data: [...] } }, and { templates: [...] }.
+        const list = Array.isArray(result?.data)
+          ? result.data
+          : Array.isArray(result?.data?.data)
+            ? result.data.data
+            : Array.isArray(result?.templates)
+              ? result.templates
+              : [];
+
+        allTemplates.push(...list);
+
+        const pagination = result?.pagination || result?.data?.pagination || result?.data || {};
+        const reportedLastPage = Number(
+          pagination?.last_page ?? pagination?.lastPage ?? 1
+        );
+        lastPage = Number.isFinite(reportedLastPage) && reportedLastPage > 0
+          ? reportedLastPage
+          : 1;
+
+        currentPage += 1;
+      } while (currentPage <= lastPage && currentPage <= 50);
+
+      const approvedTemplates = allTemplates.filter(
+        (template) => String(template.status || "").toUpperCase() === "APPROVED"
+      );
+
+      setTemplates(approvedTemplates);
+      setTemplateId((currentId) =>
+        approvedTemplates.some((template) => String(template.id) === String(currentId))
+          ? currentId
+          : ""
       );
     } catch (err) {
-      console.error("Unable to load WhatsApp templates:", err);
+      console.error("WhatsApp template fetch error:", err);
+      setTemplateFetchError(err.message || "Unable to load approved templates");
       setTemplates([]);
+      setTemplateId("");
+    } finally {
+      setLoadingTemplates(false);
     }
   }, []);
+
+  useEffect(() => {
+    fetchTemplates();
+  }, [fetchTemplates]);
 
   const template = templates.find((t) => String(t.id) === String(templateId));
   const previewLead = recipients[0];
@@ -218,26 +279,52 @@ export default function BulkWhatsAppModal({ recipients, onClose, onDone }) {
                     />
                   </label>
 
-                  <label className="grid items-center gap-1 px-3 py-2.5 sm:grid-cols-[130px_1fr] sm:gap-3">
+                  <div className="grid items-center gap-2 px-3 py-2.5 sm:grid-cols-[130px_1fr] sm:gap-3">
                     <span className="text-[13px] text-[#787774]">Template</span>
-                    <select
-                      value={templateId}
-                      onChange={(e) => onTemplateChange(e.target.value)}
-                      className="w-full rounded bg-transparent px-2 py-1.5 text-sm outline-none hover:bg-[#F7F6F3] focus:bg-white focus:ring-2 focus:ring-[#2383E2]/40"
-                    >
-                      <option value="">Choose an approved template</option>
-                      {templates.map((t) => (
-                        <option key={t.id} value={t.id}>
-                          {t.name} ({t.category || "UTILITY"})
+                    <div className="flex min-w-0 items-center gap-2">
+                      <select
+                        value={templateId}
+                        onChange={(e) => onTemplateChange(e.target.value)}
+                        disabled={loadingTemplates}
+                        className="min-w-0 flex-1 rounded bg-transparent px-2 py-1.5 text-sm outline-none hover:bg-[#F7F6F3] focus:bg-white focus:ring-2 focus:ring-[#2383E2]/40 disabled:opacity-50"
+                      >
+                        <option value="">
+                          {loadingTemplates ? "Loading approved templates..." : "Choose an approved template"}
                         </option>
-                      ))}
-                    </select>
-                  </label>
+                        {templates.map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.name} ({t.category || "UTILITY"})
+                          </option>
+                        ))}
+                      </select>
+
+                      <button
+                        type="button"
+                        onClick={fetchTemplates}
+                        disabled={loadingTemplates || sending}
+                        title="Refresh latest approved templates"
+                        className="flex shrink-0 items-center gap-1.5 rounded-md border border-[rgba(55,53,47,.16)] px-2.5 py-2 text-xs font-medium text-[#37352F] hover:bg-[#F7F6F3] disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        <RefreshCw size={13} className={loadingTemplates ? "animate-spin" : ""} />
+                        <span className="hidden sm:inline">Refresh</span>
+                      </button>
+                    </div>
+                  </div>
                 </div>
-                {!templates.length && (
+
+                {templateFetchError && (
+                  <div className="mt-2 flex items-center justify-between gap-2 rounded-md bg-[#FDEBEC] px-3 py-2 text-xs text-[#9F2F2D]">
+                    <span>{templateFetchError}</span>
+                    <button type="button" onClick={fetchTemplates} className="shrink-0 font-semibold underline">
+                      Try again
+                    </button>
+                  </div>
+                )}
+
+                {!loadingTemplates && !templateFetchError && templates.length === 0 && (
                   <p className="mt-2 flex items-start gap-1.5 text-xs text-[#E03E3E]">
                     <AlertCircle size={13} className="mt-0.5 shrink-0" />
-                    No approved templates found in localStorage key: {WHATSAPP_TEMPLATE_STORAGE_KEY}
+                    No approved templates found. If a template was recently approved, click Refresh to fetch the latest list.
                   </p>
                 )}
               </section>

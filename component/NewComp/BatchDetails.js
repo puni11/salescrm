@@ -1,12 +1,15 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   Activity,
   ArrowLeft,
+  Award,
   CalendarCheck,
   CalendarDays,
   Check,
+  ChevronRight,
   Clock3,
   IndianRupee,
   Mail,
@@ -16,13 +19,13 @@ import {
   Plus,
   RefreshCw,
   Search,
-  Square,
   Trash2,
   Users,
   Wallet,
   Wrench,
   X,
   BookOpen,
+  FileText,
 } from "lucide-react";
 import BulkWhatsAppModal from "../BulkWhatsAppModal";
 
@@ -57,6 +60,9 @@ const STATUS_COLOR = {
 const inputClass =
   "w-full rounded-md border border-[#e0dfdc] bg-white px-2.5 py-1.5 text-sm text-[#37352f] outline-none transition focus:border-[#2383e2] focus:ring-2 focus:ring-[#2383e2]/20";
 
+const CERT_API = "/api/student-certifications";
+const ACTIVE_CERTS_API = "/api/certifications/active";
+
 /* ---------- Formatters ---------- */
 const money = (value) =>
   new Intl.NumberFormat("en-IN", {
@@ -86,6 +92,20 @@ const formatTime = (value) => {
     minute: "2-digit",
     hour12: true,
   });
+};
+
+// Fee split for one student: certification part, course part, paid, balance
+const feeBreakdown = (student, cert) => {
+  const totalFee = Number(student?.totalFee) || 0;
+  const paidFee = Number(student?.paidFee) || 0;
+  const certAmount = Number(cert?.landingPrice) || 0;
+  return {
+    totalFee,
+    paidFee,
+    certAmount,
+    courseFee: Math.max(totalFee - certAmount, 0),
+    balance: Math.max(Number(student?.balanceDue ?? totalFee - paidFee) || 0, 0),
+  };
 };
 
 async function request(url, method, payload) {
@@ -195,7 +215,7 @@ function Prop({ icon: Icon, label, children }) {
   );
 }
 
-function Callout({ icon: Icon, label, value }) {
+function Callout({ icon: Icon, label, value, sub }) {
   return (
     <div className={`r border-b ${line} px-3.5 py-3`}>
       <div className={`flex items-center gap-1.5 text-xs ${muted}`}>
@@ -203,6 +223,7 @@ function Callout({ icon: Icon, label, value }) {
         {label}
       </div>
       <p className={`mt-1.5 text-xl font-semibold ${ink}`}>{value}</p>
+      {sub && <p className={`mt-0.5 text-xs ${muted}`}>{sub}</p>}
     </div>
   );
 }
@@ -279,13 +300,42 @@ const EMPTY_SESSION = {
 };
 
 export default function BatchDetails({ batchId, onBack, session }) {
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+
+  // Tab and open student are kept in the URL (?tab=Students&student=ID)
+  const tab = searchParams.get("tab") || "Overview";
+  const openStudentId = searchParams.get("student") || "";
+
+  const setParams = useCallback(
+    (updates) => {
+      const params = new URLSearchParams(searchParams.toString());
+      Object.entries(updates).forEach(([key, value]) =>
+        value ? params.set(key, value) : params.delete(key)
+      );
+      const query = params.toString();
+      router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
+    },
+    [router, pathname, searchParams]
+  );
+
+  const setTab = (next) => setParams({ tab: next === "Overview" ? null : next });
+  const openStudent = (student) => setParams({ student: String(student.studentId) });
+  const closeStudent = () => setParams({ student: null });
+
   const [data, setData] = useState(null);
   const [sessions, setSessions] = useState([]);
-  const [tab, setTab] = useState("Overview");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+
+  // Certifications sold in this batch
+  const [certRecords, setCertRecords] = useState([]);
+  const [certOptions, setCertOptions] = useState(null); // active certifications, loaded on demand
+  const [certOptionsError, setCertOptionsError] = useState("");
+  const [certStudent, setCertStudent] = useState(null);
 
   // Tool-wise daily attendance
   const [attendanceSessionId, setAttendanceSessionId] = useState("");
@@ -335,23 +385,31 @@ export default function BatchDetails({ batchId, onBack, session }) {
   const sessionsEndpoint = `${endpoint}/sessions`;
   const attendanceEndpoint = `${endpoint}/attendance`;
 
+  const userRole = session?.user?.role;
+  const showsCertifications = Boolean(userRole) && !["trainer", "trainerManager"].includes(userRole);
+
   const loadBatch = useCallback(async () => {
     if (!batchId) return;
     setLoading(true);
     setError("");
     try {
-      const [batchResult, sessionResult] = await Promise.all([
+      const [batchResult, sessionResult, certResult] = await Promise.all([
         request(endpoint, "GET"),
         request(sessionsEndpoint, "GET"),
+        // Certifications are extra info; a failure here should not break the page
+        showsCertifications
+          ? request(`${CERT_API}?batchId=${batchId}`, "GET").catch(() => null)
+          : null,
       ]);
       setData(batchResult.data);
       setSessions(sessionResult.data || []);
+      setCertRecords(certResult?.data || []);
     } catch (err) {
       setError(err.message || "Something went wrong");
     } finally {
       setLoading(false);
     }
-  }, [batchId, endpoint, sessionsEndpoint]);
+  }, [batchId, endpoint, sessionsEndpoint, showsCertifications]);
 
   useEffect(() => {
     loadBatch();
@@ -401,9 +459,9 @@ export default function BatchDetails({ batchId, onBack, session }) {
       setAttendanceSessionId("");
       setAttendanceRows([]);
       setAttendanceStats(null);
-      setTab((current) => current === "Attendance" ? "Overview" : current);
+      if (searchParams.get("tab") === "Attendance") setParams({ tab: null });
     }
-  }, [data, sessions, session?.user?.role, session?.user?.id]);
+  }, [data, sessions, session?.user?.role, session?.user?.id, searchParams, setParams]);
 
   // Fetch saved attendance and the students assigned to the selected tool.
   useEffect(() => {
@@ -463,6 +521,7 @@ export default function BatchDetails({ batchId, onBack, session }) {
       setEditStudent(null);
       setSessionModal(null);
       setAssignModal(false);
+      setCertStudent(null);
       await loadBatch();
       return true;
     } catch (err) {
@@ -544,6 +603,46 @@ export default function BatchDetails({ batchId, onBack, session }) {
       setNotesSaving(false);
     }
   };
+
+  /* ----- Certifications ----- */
+  const openCertification = async (student) => {
+    if (!canManage) return;
+    setCertStudent(student);
+
+    if (certOptions) return; // already loaded
+    setCertOptionsError("");
+    try {
+      const result = await request(ACTIVE_CERTS_API, "GET");
+      setCertOptions(result.data || []);
+    } catch (err) {
+      setCertOptions([]);
+      setCertOptionsError(err.message || "Couldn't load certifications");
+    }
+  };
+
+  const submitCertification = (certificationId) =>
+    run(() =>
+      request(CERT_API, "PUT", {
+        studentId: String(certStudent.studentId),
+        batchId: String(batchId),
+        certificationId,
+      })
+    );
+
+  const removeCertification = (student, cert) =>
+    ask({
+      title: "Remove certification?",
+      message: `Remove ${cert.certificationName} (${money(cert.landingPrice)}) from ${student.name}? The course fee and payments are not changed.`,
+      confirmLabel: "Remove",
+      danger: true,
+      onConfirm: () =>
+        run(() =>
+          request(
+            `${CERT_API}?studentId=${student.studentId}&batchId=${batchId}`,
+            "DELETE"
+          )
+        ),
+    });
 
   const openSessionEditor = (session) => {
     // Trainers can edit existing sessions, but cannot create new ones.
@@ -898,14 +997,28 @@ export default function BatchDetails({ batchId, onBack, session }) {
     ? Math.round((dailyAttendanceStats.present / dailyAttendanceStats.total) * 100)
     : 0;
 
+  // Removing a student also clears their certification for this batch.
   const removeStudent = (student) =>
     ask({
       title: "Remove student?",
-      message: `Remove ${student.name} from this batch? Their assignment and payment record will be deleted.`,
+      message: `Remove ${student.name} from this batch? Their assignment, payment and certification record will be deleted.`,
       confirmLabel: "Remove",
       danger: true,
       onConfirm: () =>
-        saveAction({ action: "remove_student", studentId: student.studentId }),
+        run(async () => {
+          const result = await request(endpoint, "PATCH", {
+            action: "remove_student",
+            studentId: student.studentId,
+          });
+          if (certByStudent[String(student.studentId)]) {
+            await request(
+              `${CERT_API}?studentId=${student.studentId}&batchId=${batchId}`,
+              "DELETE"
+            ).catch(() => null);
+          }
+          if (String(student.studentId) === openStudentId) closeStudent();
+          return result;
+        }),
     });
 
   // Mark a batch tool completed once. It applies to every student enrolled in it.
@@ -976,6 +1089,21 @@ export default function BatchDetails({ batchId, onBack, session }) {
   const trainers = data.trainers || [];
   const financials = data.financials || {};
 
+  // Certifications: only count records for students still in this batch
+  const studentIdSet = new Set(students.map((s) => String(s.studentId)));
+  const batchCerts = certRecords.filter((r) => studentIdSet.has(String(r.studentId)));
+  const certByStudent = Object.fromEntries(batchCerts.map((r) => [String(r.studentId), r]));
+  const certTotal = batchCerts.reduce((sum, r) => sum + (Number(r.landingPrice) || 0), 0);
+  const certGroups = Object.values(
+    batchCerts.reduce((acc, r) => {
+      const key = String(r.certificationId);
+      acc[key] ||= { id: key, name: r.certificationName, count: 0, amount: 0 };
+      acc[key].count += 1;
+      acc[key].amount += Number(r.landingPrice) || 0;
+      return acc;
+    }, {})
+  ).sort((a, b) => b.amount - a.amount);
+
   const assignedToolIds = new Set(
     (data.toolTrainerAssignments || [])
       .filter((item) => String(item.trainerId) === trainerId)
@@ -1024,6 +1152,19 @@ export default function BatchDetails({ batchId, onBack, session }) {
   const canEdit = role !== "placemenCell";
   const canAddSession = canManage;
 
+  // Tabs visible to this role; an unknown ?tab= falls back to Overview
+  const visibleTabs = [
+    ...TABS.filter((item) => !(isTrainer && item === "Trainers")),
+    ...(isTrainerManager || (isTrainer && eligibleAttendanceSessions.length)
+      ? ["Attendance"]
+      : []),
+  ];
+  const activeTab = visibleTabs.includes(tab) ? tab : "Overview";
+
+  const detailStudent = openStudentId
+    ? students.find((s) => String(s.studentId) === openStudentId)
+    : null;
+
   // Recipients for bulk WhatsApp, built from whatever is still selected.
   const selectedStudents = students.filter((s) =>
     selectedStudentIds.includes(String(s.studentId))
@@ -1063,9 +1204,15 @@ export default function BatchDetails({ batchId, onBack, session }) {
     setWaTarget(null);
   };
 
-  const studentActions = {
+  const studentTableProps = {
     onEdit: openStudentEditor,
     onRemove: removeStudent,
+    onOpen: openStudent,
+    onAddPayment: openFeePayment,
+    readOnly: !canManage,
+    hideFinancials: !canViewFinancials,
+    allowFeeActions: canViewFinancials,
+    certByStudent,
   };
 
   return (
@@ -1096,24 +1243,32 @@ export default function BatchDetails({ batchId, onBack, session }) {
 
       <div className="px-6 pb-20">
         {/* Page header */}
-        <div className="pt-4">
-          <h1 className="mt-4 text-3xl font-bold tracking-tight">{data.name}</h1>
-          <div className="flex flex-col gap-2 sm:flex-row sm:gap-4 mt-5">
-            <Prop icon={BookOpen} label="Course">{data.courseName}</Prop>
-            <Prop icon={Activity} label="Status"><Status value={data.status} /></Prop>
-            <Prop icon={CalendarDays} label="Starts">{formatDate(data.startingDate)}</Prop>
-            <Prop icon={Clock3} label="Time">{formatTime(data.startingTime)}</Prop>
+        <div className="flex flex-col sm:flex-row justify-between items-center">
+          <div className="pt-4">
+            <h1 className="mt-4 text-3xl font-bold tracking-tight">{data.name}</h1>
+            <div className="flex flex-col gap-2 sm:flex-row sm:gap-4 mt-5">
+              <Prop icon={BookOpen} label="Course">{data.courseName}</Prop>
+              <Prop icon={Activity} label="Status"><Status value={data.status} /></Prop>
+              <Prop icon={CalendarDays} label="Starts">{formatDate(data.startingDate)}</Prop>
+              <Prop icon={Clock3} label="Time">{formatTime(data.startingTime)}</Prop>
+            </div>
+          </div>
+          <div className="w-full rounded-xl border border-gray-200 bg-gray-50 p-4">
+            <div className="mb-2 flex items-center gap-2">
+              <div className="flex h-8 w-8 items-center justify-center rounded-md bg-amber-100 text-amber-700">
+                <FileText size={14} />
+              </div>
+              <span className="text-sm font-semibold text-gray-700">Notes</span>
+            </div>
+            <p className="whitespace-pre-wrap break-words text-sm leading-6 text-gray-600">
+              {data.notes || "No notes added."}
+            </p>
           </div>
         </div>
 
         {/* Tabs */}
         <div className={`mt-8 flex gap-1 overflow-x-auto border-b ${line}`}>
-          {[
-            ...TABS.filter((item) => !(isTrainer && item === "Trainers")),
-            ...(isTrainerManager || (isTrainer && eligibleAttendanceSessions.length)
-              ? ["Attendance"]
-              : []),
-          ].map((item) => {
+          {visibleTabs.map((item) => {
             const count =
               item === "Students" ? students.length
               : item === "Tools Planing" ? visibleSessions.length
@@ -1124,7 +1279,7 @@ export default function BatchDetails({ batchId, onBack, session }) {
                 key={item}
                 onClick={() => setTab(item)}
                 className={`-mb-px flex shrink-0 items-center gap-1.5 border-b-2 px-2.5 py-2 text-sm transition ${
-                  tab === item
+                  activeTab === item
                     ? "border-[#37352f] font-medium text-[#37352f]"
                     : `border-transparent ${muted} hover:text-[#37352f]`
                 }`}
@@ -1152,19 +1307,64 @@ export default function BatchDetails({ batchId, onBack, session }) {
           )}
 
           {/* ---------- Overview ---------- */}
-          {tab === "Overview" && (
+          {activeTab === "Overview" && (
             <>
-              <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+              <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                 <Callout icon={Users} label="Students" value={students.length} />
                 {canViewFinancials && (
                   <>
                     <Callout icon={IndianRupee} label="Total fees" value={money(financials.totalFees)} />
                     <Callout icon={Wallet} label="Collected" value={money(financials.totalPaid)} />
                     <Callout icon={IndianRupee} label="Balance due" value={money(financials.totalBalance)} />
+                    <Callout
+                      icon={Award}
+                      label="Certifications sold"
+                      value={batchCerts.length}
+                      sub={`${students.length ? Math.round((batchCerts.length / students.length) * 100) : 0}% of students`}
+                    />
+                    <Callout icon={IndianRupee} label="Certification amount" value={money(certTotal)} />
+                    <Callout
+                      icon={IndianRupee}
+                      label="Course fees (excl. certification)"
+                      value={money(Math.max((Number(financials.totalFees) || 0) - certTotal, 0))}
+                    />
                   </>
                 )}
                 <Callout icon={CalendarCheck} label="Sessions done" value={`${sessionsDone} / ${visibleSessions.length}`} />
               </section>
+
+              {canViewFinancials && certGroups.length > 0 && (
+                <section>
+                  <SectionTitle
+                    title="Certifications sold"
+                    hint={`${batchCerts.length} sold · ${money(certTotal)}`}
+                  />
+                  <div className="overflow-x-auto">
+                    <table className="w-full min-w-[480px] text-left text-sm">
+                      <thead className={`border-y ${line} text-xs ${muted}`}>
+                        <tr>
+                          <th className="px-3 py-2 font-normal">Certification</th>
+                          <th className="px-3 py-2 text-right font-normal">Students</th>
+                          <th className="px-3 py-2 text-right font-normal">Amount</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {certGroups.map((group) => (
+                          <tr key={group.id} className={`border-b ${line} ${hoverBg}`}>
+                            <td className="px-3 py-2.5">
+                              <span className="flex items-center gap-2 font-medium">
+                                <Award size={14} className={muted} /> {group.name}
+                              </span>
+                            </td>
+                            <td className="px-3 py-2.5 text-right tabular-nums">{group.count}</td>
+                            <td className="px-3 py-2.5 text-right font-medium tabular-nums">{money(group.amount)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+              )}
 
               <section className="grid gap-8 lg:grid-cols-2">
                 <div>
@@ -1201,29 +1401,20 @@ export default function BatchDetails({ batchId, onBack, session }) {
                   title="Recently assigned students"
                   action={<Btn onClick={() => setTab("Students")}>View all</Btn>}
                 />
-                <StudentTable
-                  students={students.slice(0, 5)}
-                  {...studentActions}
-                  readOnly={isTrainer}
-                  hideFinancials={!canViewFinancials}
-                  allowFeeActions={canViewFinancials}
-                  onAddPayment={openFeePayment}
-                  onEditNotes={openStudentNotes}
-                  canManageNotes={canManage}
-                />
+                <StudentTable students={students.slice(0, 5)} {...studentTableProps} />
               </section>
             </>
           )}
 
           {/* ---------- Students ---------- */}
-          {tab === "Students" && (
+          {activeTab === "Students" && (
             <section className="space-y-10">
               {/* Students */}
               <section>
                 <SectionTitle
                   title="Students"
                   hint={canViewFinancials
-                    ? `${students.length} assigned · ${money(financials.totalPaid)} collected`
+                    ? `${students.length} assigned · ${money(financials.totalPaid)} collected · ${batchCerts.length} certification${batchCerts.length === 1 ? "" : "s"}`
                     : `${students.length} assigned`}
                   action={
                     canManage && (
@@ -1250,13 +1441,7 @@ export default function BatchDetails({ batchId, onBack, session }) {
                   onToggleAll={() =>
                     toggleAll(setSelectedStudentIds, students.map((s) => String(s.studentId)))
                   }
-                  {...studentActions}
-                  readOnly={isTrainer}
-                  hideFinancials={!canViewFinancials}
-                  allowFeeActions={canViewFinancials}
-                  onAddPayment={openFeePayment}
-                  onEditNotes={openStudentNotes}
-                  canManageNotes={canManage}
+                  {...studentTableProps}
                 />
               </section>
 
@@ -1409,7 +1594,7 @@ export default function BatchDetails({ batchId, onBack, session }) {
           )}
 
           {/* ---------- Sessions ---------- */}
-          {tab === "Tools Planing" && (
+          {activeTab === "Tools Planing" && (
             <section>
               <SectionTitle
                 title="Tools Planing "
@@ -1529,7 +1714,7 @@ export default function BatchDetails({ batchId, onBack, session }) {
           )}
 
           {/* ---------- Trainer attendance ---------- */}
-          {canAccessAttendance && tab === "Attendance" && (
+          {canAccessAttendance && activeTab === "Attendance" && (
             <section className="space-y-4">
               <SectionTitle
                 title="Tool Attendance"
@@ -1692,7 +1877,7 @@ export default function BatchDetails({ batchId, onBack, session }) {
           )}
 
           {/* ---------- Trainers ---------- */}
-          {!isTrainer && tab === "Trainers" && (
+          {!isTrainer && activeTab === "Trainers" && (
             <section>
               <SectionTitle title="Trainers" hint="Assigned to this batch" />
               {trainers.length ? trainers.map((trainer) => {
@@ -1737,6 +1922,37 @@ export default function BatchDetails({ batchId, onBack, session }) {
           )}
         </main>
       </div>
+
+      {/* ---------- Student details drawer (?student=ID) ---------- */}
+      {detailStudent && (
+        <StudentDetailsDrawer
+          student={detailStudent}
+          batchName={data.name}
+          cert={certByStudent[String(detailStudent.studentId)]}
+          canManage={canManage}
+          canViewFinancials={canViewFinancials}
+          onClose={closeStudent}
+          onEdit={openStudentEditor}
+          onRemove={removeStudent}
+          onAddPayment={openFeePayment}
+          onEditNotes={openStudentNotes}
+          onSetCertification={openCertification}
+          onRemoveCertification={removeCertification}
+        />
+      )}
+
+      {/* ---------- Add / change certification ---------- */}
+      {canManage && certStudent && (
+        <CertificationModal
+          student={certStudent}
+          current={certByStudent[String(certStudent.studentId)]}
+          options={certOptions}
+          loadError={certOptionsError}
+          busy={saving}
+          onClose={() => setCertStudent(null)}
+          onSubmit={submitCertification}
+        />
+      )}
 
       {/* ---------- Edit batch ---------- */}
       {canManage && editBatch && (
@@ -2199,6 +2415,320 @@ export default function BatchDetails({ batchId, onBack, session }) {
   );
 }
 
+/* ---------- Student details drawer ---------- */
+function DrawerSection({ title, action, children }) {
+  return (
+    <section className={`border-b ${line} px-5 py-4`}>
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <h3 className={`text-xs font-semibold uppercase tracking-wide ${muted}`}>{title}</h3>
+        {action}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function MoneyRow({ label, value, tone, strong }) {
+  return (
+    <div className="flex items-center justify-between py-1 text-sm">
+      <span className={muted}>{label}</span>
+      <span className={`tabular-nums ${strong ? "font-semibold" : ""} ${tone || ink}`}>{value}</span>
+    </div>
+  );
+}
+
+function StudentDetailsDrawer({
+  student,
+  batchName,
+  cert,
+  canManage,
+  canViewFinancials,
+  onClose,
+  onEdit,
+  onRemove,
+  onAddPayment,
+  onEditNotes,
+  onSetCertification,
+  onRemoveCertification,
+}) {
+  const fees = feeBreakdown(student, cert);
+
+  // Esc closes the drawer when no modal is on top of it
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key === "Escape" && !document.querySelector(".fixed.inset-0.z-50")) onClose();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  return (
+    <>
+      <div className="fixed inset-0 z-40 bg-[rgba(15,15,15,0.3)]" onClick={onClose} />
+      <aside
+        className="fixed inset-y-0 right-0 z-40 flex w-full max-w-[460px] flex-col bg-white shadow-[0_0_0_1px_rgba(15,15,15,0.05),0_16px_40px_rgba(15,15,15,0.2)]"
+        role="dialog"
+        aria-label={`${student.name} details`}
+      >
+        {/* Header */}
+        <div className={`flex items-start justify-between gap-3 border-b ${line} px-5 py-4`}>
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#d3e5ef] text-sm font-semibold text-[#183347]">
+              {student.name?.charAt(0)?.toUpperCase() || "S"}
+            </span>
+            <div className="min-w-0">
+              <h2 className="truncate text-base font-semibold">{student.name}</h2>
+              <p className={`truncate text-xs ${muted}`}>{batchName}</p>
+            </div>
+          </div>
+          <IconBtn onClick={onClose} aria-label="Close student details">
+            <X size={16} />
+          </IconBtn>
+        </div>
+
+        <div className="flex-1 overflow-y-auto">
+          {/* Contact */}
+          <DrawerSection title="Contact">
+            <div className="space-y-1.5 text-sm">
+              {student.phone ? (
+                <a href={`tel:${student.phone}`} className="flex items-center gap-2 hover:underline">
+                  <Phone size={13} className={muted} /> {student.phone}
+                </a>
+              ) : null}
+              {student.email ? (
+                <a href={`mailto:${student.email}`} className="flex items-center gap-2 break-all hover:underline">
+                  <Mail size={13} className={muted} /> {student.email}
+                </a>
+              ) : null}
+              {!student.phone && !student.email && <p className={muted}>No contact details</p>}
+            </div>
+          </DrawerSection>
+
+          {/* Learning */}
+          <DrawerSection title="Learning">
+            <div className="flex flex-wrap gap-1.5">
+              <Tag color={student.mode === "selected_tools" ? "purple" : "blue"}>
+                {student.mode === "selected_tools" ? "Selected tools" : "Full course"}
+              </Tag>
+              {student.batchCompleted && <Tag color="green"><Check size={12} /> Batch completed</Tag>}
+              {student.isOldStudent && <Tag color="yellow">Old student</Tag>}
+              {student.jobGuarantee && <Tag color="green">Job guarantee</Tag>}
+            </div>
+            <div className="mt-3">
+              <p className={`mb-1.5 text-xs ${muted}`}>
+                Tools
+                {student.progress?.total ? ` · ${student.progress.done || 0} of ${student.progress.total} completed` : ""}
+              </p>
+              <div className="flex flex-wrap gap-1">
+                {student.tools?.length
+                  ? student.tools.map((tool) => <Tag key={tool.id} color="gray">{tool.name}</Tag>)
+                  : <span className={`text-sm ${muted}`}>No tools</span>}
+              </div>
+            </div>
+          </DrawerSection>
+
+          {/* Certification */}
+          {canViewFinancials && (
+            <DrawerSection
+              title="Certification"
+              action={
+                canManage && (
+                  <Btn className="text-xs" onClick={() => onSetCertification(student)}>
+                    {cert ? <><Pencil size={12} /> Change</> : <><Plus size={12} /> Add certification</>}
+                  </Btn>
+                )
+              }
+            >
+              {cert ? (
+                <div className={`rounded-md border ${line} p-3`}>
+                  <div className="flex items-start justify-between gap-2">
+                    <p className="flex items-center gap-2 text-sm font-medium">
+                      <Award size={14} className="text-[#cb912f]" /> {cert.certificationName}
+                    </p>
+                    {canManage && (
+                      <IconBtn danger title="Remove certification" onClick={() => onRemoveCertification(student, cert)}>
+                        <Trash2 size={13} />
+                      </IconBtn>
+                    )}
+                  </div>
+                  <MoneyRow label="Landing price" value={money(cert.landingPrice)} strong />
+                  {Number(cert.mrp) > Number(cert.landingPrice) && (
+                    <MoneyRow label="MRP" value={money(cert.mrp)} tone={`${muted} line-through`} />
+                  )}
+                  <p className={`mt-1 text-xs ${muted}`}>
+                    Added {formatDate(cert.createdAt)}
+                    {cert.createdBy?.name ? ` by ${cert.createdBy.name}` : ""}
+                  </p>
+                </div>
+              ) : (
+                <p className={`text-sm ${muted}`}>No certification sold to this student.</p>
+              )}
+            </DrawerSection>
+          )}
+
+          {/* Fees */}
+          {canViewFinancials && (
+            <DrawerSection
+              title="Fees"
+              action={<Status value={student.paymentStatus} />}
+            >
+              <MoneyRow label="Total fee" value={money(fees.totalFee)} strong />
+              {cert && (
+                <>
+                  <MoneyRow label="  Certification" value={money(fees.certAmount)} />
+                  <MoneyRow label="  Course (excl. certification)" value={money(fees.courseFee)} />
+                </>
+              )}
+              <div className={`my-1.5 border-t ${line}`} />
+              <MoneyRow label="Paid" value={money(fees.paidFee)} tone="text-[#2f7d5b]" />
+              <MoneyRow label="Remaining balance" value={money(fees.balance)} tone="text-[#c4554d]" strong />
+              {cert && fees.certAmount > fees.totalFee && (
+                <p className="mt-1 text-xs text-[#d9730d]">
+                  The certification price is higher than the total fee.
+                </p>
+              )}
+              {fees.balance > 0 && (
+                <Btn variant="outline" className="mt-3 w-full justify-center" onClick={() => onAddPayment(student)}>
+                  <Wallet size={13} /> Add fee payment
+                </Btn>
+              )}
+            </DrawerSection>
+          )}
+
+          {/* Notes */}
+          <DrawerSection
+            title="Notes"
+            action={
+              canManage && (
+                <Btn className="text-xs" onClick={() => onEditNotes(student)}>
+                  <Pencil size={12} /> {student.notes?.trim() ? "Edit" : "Add"}
+                </Btn>
+              )
+            }
+          >
+            <p className="whitespace-pre-wrap break-words text-sm">
+              {student.notes?.trim() || <span className={`italic ${muted}`}>No notes added</span>}
+            </p>
+          </DrawerSection>
+        </div>
+
+        {canManage && (
+          <div className={`flex items-center justify-between gap-2 border-t ${line} px-4 py-3`}>
+            <Btn className="text-[#eb5757] hover:bg-[#ffe2dd] hover:text-[#eb5757]" onClick={() => onRemove(student)}>
+              <Trash2 size={14} /> Remove from batch
+            </Btn>
+            <Btn variant="outline" onClick={() => onEdit(student)}>
+              <Pencil size={14} /> Edit assignment
+            </Btn>
+          </div>
+        )}
+      </aside>
+    </>
+  );
+}
+
+/* ---------- Add / change certification modal ---------- */
+function CertificationModal({ student, current, options, loadError, busy, onClose, onSubmit }) {
+  const [search, setSearch] = useState("");
+  const [selectedId, setSelectedId] = useState(current ? String(current.certificationId) : "");
+
+  const list = options || [];
+  const q = search.trim().toLowerCase();
+  const filtered = q ? list.filter((c) => c.name.toLowerCase().includes(q)) : list;
+  const selected = list.find((c) => String(c.id) === selectedId);
+
+  const totalFee = Number(student.totalFee) || 0;
+  const unchanged = current && selectedId === String(current.certificationId);
+
+  return (
+    <Modal title={`${current ? "Change" : "Add"} certification`} onClose={onClose} width="max-w-md">
+      <div className="space-y-4">
+        <div>
+          <p className="text-sm font-semibold">{student.name}</p>
+          <p className={`mt-0.5 text-xs ${muted}`}>Total fee {money(totalFee)}</p>
+        </div>
+
+        <div className="relative">
+          <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[#9b9a97]" />
+          <input
+            autoFocus
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search certifications"
+            className={`${inputClass} pl-8`}
+          />
+        </div>
+
+        <div className={`max-h-64 overflow-y-auto rounded-md border ${line}`}>
+          {options === null ? (
+            <div className={`flex items-center justify-center gap-2 py-8 text-sm ${muted}`}>
+              <RefreshCw size={14} className="animate-spin" /> Loading certifications...
+            </div>
+          ) : loadError ? (
+            <Empty text={loadError} />
+          ) : filtered.length ? (
+            filtered.map((cert) => {
+              const active = String(cert.id) === selectedId;
+              return (
+                <button
+                  type="button"
+                  key={cert.id}
+                  onClick={() => setSelectedId(String(cert.id))}
+                  className={`flex w-full items-center justify-between gap-3 border-b ${line} px-3 py-2.5 text-left text-sm last:border-b-0 ${
+                    active ? "bg-[#d3e5ef]" : hoverBg
+                  }`}
+                >
+                  <span className="flex min-w-0 items-center gap-2">
+                    <Award size={14} className={muted} />
+                    <span className="truncate font-medium">{cert.name}</span>
+                  </span>
+                  <span className="flex shrink-0 items-center gap-2">
+                    {Number(cert.mrp) > Number(cert.landingPrice) && (
+                      <span className={`text-xs line-through ${muted}`}>{money(cert.mrp)}</span>
+                    )}
+                    <span className="font-medium tabular-nums">{money(cert.landingPrice)}</span>
+                    {active && <Check size={15} className="text-[#183347]" />}
+                  </span>
+                </button>
+              );
+            })
+          ) : (
+            <Empty text={list.length ? "No certifications match." : "No active certifications. Ask an admin to add one."} />
+          )}
+        </div>
+
+        {selected && (
+          <div className="rounded-md bg-[#f7f6f3] p-3">
+            <MoneyRow label="Certification" value={money(selected.landingPrice)} />
+            <MoneyRow
+              label="Course (excl. certification)"
+              value={money(Math.max(totalFee - Number(selected.landingPrice), 0))}
+            />
+            {Number(selected.landingPrice) > totalFee && (
+              <p className="mt-1 text-xs text-[#d9730d]">
+                This is more than the student's total fee. Update the total fee if the certification is extra.
+              </p>
+            )}
+          </div>
+        )}
+
+        <div className="flex justify-end gap-2 pt-1">
+          <Btn type="button" variant="outline" onClick={onClose}>Cancel</Btn>
+          <Btn
+            type="button"
+            variant="primary"
+            disabled={busy || !selectedId || unchanged}
+            onClick={() => onSubmit(selectedId)}
+          >
+            <Award size={14} />
+            {busy ? "Saving..." : current ? "Save certification" : "Add certification"}
+          </Btn>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
 /* ---------- Assign student modal ---------- */
 function AssignStudentModal({ endpoint, busy, onClose, onSubmit }) {
   const [search, setSearch] = useState("");
@@ -2495,16 +3025,17 @@ function AssignStudentModal({ endpoint, busy, onClose, onSubmit }) {
 }
 
 /* ---------- Students table ---------- */
+// Compact table; click a student's name to see everything in the details drawer.
 function StudentTable({
   students,
   onEdit,
   onRemove,
+  onOpen,
   onAddPayment,
+  certByStudent = {},
   readOnly = false,
   hideFinancials = false,
   allowFeeActions = false,
-  onEditNotes,
-  canManageNotes = false,
   selectable = false,
   selectedIds = [],
   onToggleSelect,
@@ -2514,7 +3045,7 @@ function StudentTable({
 
   return (
     <div className="overflow-x-auto">
-      <table className="w-full min-w-[1000px] text-left text-sm">
+      <table className="w-full min-w-[900px] text-left text-sm">
         <thead className={`border-y ${line} text-xs ${muted}`}>
           <tr>
             {selectable && (
@@ -2533,13 +3064,14 @@ function StudentTable({
             )}
             <th className="px-3 py-2 font-normal">Student</th>
             <th className="px-3 py-2 font-normal">Learning</th>
-            <th className="px-3 py-2 font-normal">Tools</th>
-            <th className="px-3 py-2 font-normal">Notes</th>
-            {!hideFinancials && (
+            {hideFinancials ? (
+              <th className="px-3 py-2 font-normal">Tools</th>
+            ) : (
               <>
-                <th className="px-3 py-2 font-normal">Total</th>
-                <th className="px-3 py-2 font-normal">Paid</th>
-                <th className="px-3 py-2 font-normal">Balance</th>
+                <th className="px-3 py-2 font-normal">Certification</th>
+                <th className="px-3 py-2 text-right font-normal">Total</th>
+                <th className="px-3 py-2 text-right font-normal">Paid</th>
+                <th className="px-3 py-2 text-right font-normal">Remaining</th>
                 <th className="px-3 py-2 font-normal">Payment</th>
               </>
             )}
@@ -2550,15 +3082,11 @@ function StudentTable({
         </thead>
         <tbody>
           {students.map((student) => {
-            const totalFee = Number(student.totalFee) || 0;
-            const paidFee = Number(student.paidFee) || 0;
-            const balance = Math.max(
-              Number(student.balanceDue ?? totalFee - paidFee) || 0,
-              0
-            );
+            const cert = certByStudent[String(student.studentId)];
+            const fees = feeBreakdown(student, cert);
 
             return (
-              <tr key={student.studentId} className={`border-b ${line} ${hoverBg}`}>
+              <tr key={student.studentId} className={`group border-b ${line} ${hoverBg}`}>
                 {selectable && (
                   <td className="px-3 py-2.5">
                     <input
@@ -2571,72 +3099,65 @@ function StudentTable({
                   </td>
                 )}
                 <td className="px-3 py-2.5">
-                  <div className="font-medium">{student.name}</div>
+                  <button
+                    type="button"
+                    onClick={() => onOpen?.(student)}
+                    className="flex items-center gap-1 text-left font-medium underline decoration-[#e9e9e7] underline-offset-4 hover:decoration-[#37352f]"
+                    title="Open student details"
+                  >
+                    {student.name}
+                    <ChevronRight size={14} className="text-[#9b9a97] opacity-0 transition group-hover:opacity-100" />
+                  </button>
                   {student.phone && (
                     <div className={`mt-0.5 flex items-center gap-1 text-xs ${muted}`}>
                       <Phone size={11} /> {student.phone}
                     </div>
                   )}
-                  {student.email && (
-                    <div className={`mt-0.5 flex items-center gap-1 text-xs ${muted}`}>
-                      <Mail size={11} /> {student.email}
-                    </div>
-                  )}
                 </td>
                 <td className="px-3 py-2.5">
-                  <div className="flex flex-col items-start gap-1">
+                  <div className="flex flex-wrap items-start gap-1">
                     <Tag color={student.mode === "selected_tools" ? "purple" : "blue"}>
                       {student.mode === "selected_tools" ? "Selected tools" : "Full course"}
                     </Tag>
                     {student.batchCompleted && (
-                      <Tag color="green"><Check size={12} /> Batch completed</Tag>
+                      <Tag color="green"><Check size={12} /> Completed</Tag>
                     )}
-                    {student.isOldStudent && <Tag color="yellow">Old student</Tag>}
                     {student.jobGuarantee && <Tag color="green">Job guarantee</Tag>}
                   </div>
                 </td>
-                <td className="max-w-56 px-3 py-2.5">
-                  <div className="flex flex-wrap gap-1">
-                    {student.tools?.length ? student.tools.map((tool) => (
-                      <Tag key={tool.id} color="gray">{tool.name}</Tag>
-                    )) : "—"}
-                  </div>
-                </td>
-                <td className="min-w-56 max-w-sm px-3 py-2.5">
-                  <div className="flex items-start gap-2">
-                    <div className="min-w-0 flex-1 whitespace-pre-wrap break-words text-xs text-[#37352f]">
-                      {student.notes?.trim() ? (
-                        student.notes
-                      ) : (
-                        <span className={`italic ${muted}`}>No notes added</span>
-                      )}
+                {hideFinancials ? (
+                  <td className="max-w-56 px-3 py-2.5">
+                    <div className="flex flex-wrap gap-1">
+                      {student.tools?.length ? student.tools.map((tool) => (
+                        <Tag key={tool.id} color="gray">{tool.name}</Tag>
+                      )) : "—"}
                     </div>
-                    {canManageNotes && (
-                      <Btn
-                        type="button"
-                        variant="ghost"
-                        className="shrink-0 whitespace-nowrap text-xs"
-                        onClick={() => onEditNotes?.(student)}
-                        title={student.notes?.trim() ? "Edit student notes" : "Add student notes"}
-                      >
-                        <Pencil size={12} />
-                        {student.notes?.trim() ? "Edit" : "Add notes"}
-                      </Btn>
-                    )}
-                  </div>
-                </td>
-                {!hideFinancials && (
+                  </td>
+                ) : (
                   <>
-                    <td className="px-3 py-2.5 font-medium">{money(totalFee)}</td>
-                    <td className="px-3 py-2.5 text-[#2f7d5b]">{money(paidFee)}</td>
-                    <td className="px-3 py-2.5 text-[#c4554d]">{money(balance)}</td>
+                    <td className="px-3 py-2.5">
+                      {cert ? (
+                        <div>
+                          <p className="flex items-center gap-1.5 font-medium">
+                            <Award size={13} className="text-[#cb912f]" />
+                            <span className="max-w-40 truncate" title={cert.certificationName}>{cert.certificationName}</span>
+                          </p>
+                          <p className={`text-xs ${muted}`}>{money(cert.landingPrice)}</p>
+                        </div>
+                      ) : (
+                        <span className={muted}>—</span>
+                      )}
+                    </td>
+                    <td className="px-3 py-2.5 text-right font-medium tabular-nums">{money(fees.totalFee)}</td>
+                    <td className="px-3 py-2.5 text-right tabular-nums text-[#2f7d5b]">{money(fees.paidFee)}</td>
+                    <td className="px-3 py-2.5 text-right tabular-nums text-[#c4554d]">{money(fees.balance)}</td>
                     <td className="px-3 py-2.5"><Status value={student.paymentStatus} /></td>
                   </>
                 )}
                 {(!readOnly || allowFeeActions) && (
                   <td className="px-3 py-2.5">
                     <div className="flex justify-end gap-1">
-                      {allowFeeActions && balance > 0 && (
+                      {allowFeeActions && fees.balance > 0 && (
                         <Btn
                           type="button"
                           variant="outline"
