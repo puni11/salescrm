@@ -23,15 +23,12 @@ import {
   Tag,
   X,
   Loader2,
-  Megaphone,
-  AlertCircle,
-  Check,
-  ChevronLeft,
-  Video,
-  SendIcon,
-  Trash,
-  Trash2,
+  ArrowUp,
+  ArrowDown,
+  ArrowUpDown,
   Trash2Icon,
+  Cross,
+  XIcon,
 } from "lucide-react";
 import toast from "react-hot-toast";
 import DashboardStats from "@/component/DashboardStats";
@@ -49,6 +46,7 @@ import ChangeCounsellor from "@/component/ChangeCounsellorModal";
 import TargetsPanel from "@/component/TargetsSidebar";
 import BulkStatusTag from "@/component/BulkStatusTag";
 import BulkWhatsAppModal from "@/component/BulkWhatsAppModal";
+import RenameStudentModal from "@/component/RenameStudentModal";
 // --- CONSTANTS ---
 const PROFILES = ["student", "fresher", "professional", "business", "other"];
 
@@ -167,7 +165,28 @@ function HeadCell({ icon: Icon, last, children }) {
     </div>
   );
 }
+function SortHeadCell({ icon: Icon, direction, onClick, children }) {
+  const SortIcon =
+    direction === "desc" ? ArrowDown : direction === "asc" ? ArrowUp : ArrowUpDown;
 
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      title={direction === "desc" ? "Sort old to new" : "Sort new to old"}
+      className={`flex h-[34px] w-full items-center gap-1.5 overflow-hidden border-r border-[#E9E9E7] px-2 text-left text-sm transition-colors hover:bg-[rgba(55,53,47,0.06)] ${
+        direction ? "font-medium text-[#37352F]" : "text-[#787774]"
+      }`}
+    >
+      {Icon && <Icon size={15} className="shrink-0 text-[#9B9A97]" />}
+      <span className="truncate">{children}</span>
+      <SortIcon
+        size={14}
+        className={`ml-auto shrink-0 ${direction ? "text-[#2383E2]" : "text-[#C7C6C3]"}`}
+      />
+    </button>
+  );
+}
 function Cell({ last, children, className = "" }) {
   return (
     <div
@@ -210,7 +229,11 @@ export default function App({ session }) {
   const [selectedLeadIds, setSelectedLeadIds] = useState([]);
   const [selectedLeadRecords, setSelectedLeadRecords] = useState({});
   const [isBulkWhatsAppOpen, setIsBulkWhatsAppOpen] = useState(false);
-
+const [sources, setSources] = useState([]);
+const [sourceSearch, setSourceSearch] = useState("");
+const [sourceDropdownOpen, setSourceDropdownOpen] = useState(false);
+const [sourcesLoading, setSourcesLoading] = useState(false);
+const [syncingSources, setSyncingSources] = useState(false);
   const [bulkAction, setBulkAction] = useState("");
   const [bulkLoading, setBulkLoading] = useState(false);
   const [bulkCounsellor, setBulkCounsellor] = useState("");
@@ -244,6 +267,10 @@ export default function App({ session }) {
   const [otherCourse, setOtherCourse] = useState(false);
   const [bulkError, setBulkError] = useState("");
   const [changeCounsellorModal, setChangeCounsellorModal] = useState(false);
+  const [showRenameModal, setShowRenameModal] = useState(false);
+const [renameStudent, setRenameStudent] = useState(null);
+const [newStudentName, setNewStudentName] = useState("");
+const [renaming, setRenaming] = useState(false);
   const debouncedSearch = useDebounce(search, 500);
   const [deleteModal, setDeleteModal] = useState({
     open: false,
@@ -384,7 +411,70 @@ export default function App({ session }) {
     
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [achievementMonth, session?.user?.role]);
+const openRenameModal = (lead) => {
+  setRenameStudent(lead);
+  setNewStudentName(lead?.name || "");
+  setShowRenameModal(true);
+};
 
+const closeRenameModal = () => {
+  if (renaming) return;
+  setShowRenameModal(false);
+  setRenameStudent(null);
+  setNewStudentName("");
+};
+
+const submitRenameStudent = async (e) => {
+  e.preventDefault();
+
+  const name = newStudentName.trim();
+  const id = String(getLeadId(renameStudent));
+
+  if (!name || !id || id === "undefined") {
+    toast.error("Invalid student details");
+    return;
+  }
+
+  try {
+    setRenaming(true);
+
+    const res = await fetch(`/api/contact/${id}/change-name`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name }),
+    });
+
+    const result = await res.json();
+
+    if (!res.ok || !result.success) {
+      throw new Error(result.message || "Failed to rename student");
+    }
+
+    setLeads((prev) =>
+      prev.map((lead) =>
+        String(getLeadId(lead)) === id
+          ? { ...lead, name }
+          : lead
+      )
+    );
+
+    setSelectedLeadRecords((prev) => ({
+      ...prev,
+      ...(prev[id] ? { [id]: { ...prev[id], name } } : {}),
+    }));
+
+    toast.success("Student name updated successfully");
+    setShowRenameModal(false);
+    setRenameStudent(null);
+    setNewStudentName("");
+
+    await fetchLeads();
+  } catch (error) {
+    toast.error(error.message || "Failed to rename student");
+  } finally {
+    setRenaming(false);
+  }
+};
   const formatINR = (amount = 0) =>
     new Intl.NumberFormat("en-IN", {
       style: "currency",
@@ -425,7 +515,58 @@ export default function App({ session }) {
       fetchLeads();
     }
   };
+const fetchSources = async () => {
+  try {
+    setSourcesLoading(true);
 
+    const res = await fetch("/api/lead-sources");
+    const result = await res.json();
+
+    if (!res.ok || !result.success) {
+      throw new Error(result.message || "Failed to fetch sources");
+    }
+
+    setSources(result.data || []);
+  } catch (error) {
+    toast.error(error.message);
+  } finally {
+    setSourcesLoading(false);
+  }
+};
+
+const syncSources = async () => {
+  try {
+    setSyncingSources(true);
+
+    const res = await fetch("/api/lead-sources", {
+      method: "POST",
+    });
+
+    const result = await res.json();
+
+    if (!res.ok || !result.success) {
+      throw new Error(result.message || "Failed to sync sources");
+    }
+
+    setSources(result.data || []);
+
+    toast.success(
+      `${result.insertedCount} new sources synced successfully`
+    );
+  } catch (error) {
+    toast.error(error.message);
+  } finally {
+    setSyncingSources(false);
+  }
+};
+
+const filteredSources = sources.filter((item) =>
+  item.name.toLowerCase().includes(sourceSearch.toLowerCase())
+);
+
+useEffect(() => {
+  fetchSources();
+}, []);
   // 3. Add Comment
   const addComment = async (id, text) => {
     if (!text.trim()) return;
@@ -548,8 +689,6 @@ export default function App({ session }) {
     setBulkCounsellor("");
     setBulkCourse("");
     setIsBulkWhatsAppOpen(false);
-    setWaError("");
-    setWaSendResults(null);
   };
 
   const selectedLeads = selectedLeadIds.map((id) => selectedLeadRecords[id]).filter(Boolean);
@@ -686,7 +825,10 @@ const handleBulkStatusTagUpdated = async (data) => {
       setBulkLoading(false);
     }
   };
-
+  const toggleSort = (newestKey, oldestKey) => {
+    setSort((prev) => (prev === newestKey ? oldestKey : newestKey));
+    setPage(1);
+  };
   // Reusable Filter Render Logic (used in both desktop bar and mobile bottom sheet)
   const renderFilters = (isMobile = false) => {
     const controlClasses = isMobile
@@ -750,12 +892,133 @@ const handleBulkStatusTagUpdated = async (data) => {
             onChange={(e) => setSort(e.target.value)}
             className={controlClasses}
           >
-            <option value="newest">Newest first</option>
-            <option value="oldest">Oldest first</option>
-            <option value="name">Name (A-Z)</option>
+            <option value="newest">Created: newest first</option>
+<option value="oldest">Created: oldest first</option>
+<option value="updated_newest">Last worked: newest first</option>
+<option value="updated_oldest">Last worked: oldest first</option>
+<option value="name">Name (A-Z)</option>
           </select>
         </div>
+<div className={`${wrapperClasses} relative`}>
+  <MobileLabel text="Source" />
 
+  <div className="relative w-full">
+    <button
+      type="button"
+      onClick={() => setSourceDropdownOpen((prev) => !prev)}
+      className={`${controlClasses} flex w-full items-center justify-between gap-2 text-left`}
+    >
+      <span className="truncate">
+        {sourceFilter === "All" ? "All sources" : sourceFilter}
+      </span>
+
+      <ChevronDown
+        size={14}
+        className={`shrink-0 transition-transform ${
+          sourceDropdownOpen ? "rotate-180" : ""
+        }`}
+      />
+    </button>
+
+    {sourceDropdownOpen && (
+      <div
+        className="absolute left-0 top-full z-[80] mt-1 w-full min-w-[220px] overflow-hidden rounded-md border border-[#E9E9E7] bg-white shadow-lg"
+      >
+        {/* Search */}
+        <div className="border-b border-[#E9E9E7] p-2">
+          <div className="relative">
+            <Search
+              size={14}
+              className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[#9B9A97]"
+            />
+
+            <input
+              type="text"
+              value={sourceSearch}
+              onChange={(e) => setSourceSearch(e.target.value)}
+              placeholder="Search sources..."
+              autoFocus
+              className="h-8 w-full rounded border border-[#E3E2E0] pl-8 pr-2 text-sm outline-none focus:border-[#2383E2]"
+            />
+          </div>
+        </div>
+
+        {/* Source Options */}
+        <div className="max-h-52 overflow-y-auto py-1">
+          <button
+            type="button"
+            onClick={() => {
+              setSourceFilter("All");
+              setSourceDropdownOpen(false);
+              setSourceSearch("");
+            }}
+            className={`w-full px-3 py-2 text-left text-sm hover:bg-[#F7F7F5] ${
+              sourceFilter === "All"
+                ? "bg-[#F1F1EF] font-medium"
+                : ""
+            }`}
+          >
+            All sources
+          </button>
+
+          {sourcesLoading ? (
+            <div className="px-3 py-4 text-center text-xs text-[#9B9A97]">
+              Loading sources...
+            </div>
+          ) : filteredSources.length > 0 ? (
+            filteredSources.map((item) => (
+              <button
+                key={item._id}
+                type="button"
+                onClick={() => {
+                  setSourceFilter(item.name);
+                  setSourceDropdownOpen(false);
+                  setSourceSearch("");
+                }}
+                className={`w-full px-3 py-2 text-left text-xs hover:bg-[#F7F7F5] ${
+                  sourceFilter === item.name
+                    ? "bg-[#F1F1EF] font-medium text-[#2383E2]"
+                    : "text-[#37352F]"
+                }`}
+              >
+                {item.name}
+              </button>
+            ))
+          ) : (
+            <div className="px-3 py-4 text-center text-xs text-[#9B9A97]">
+              No sources found
+            </div>
+          )}
+        </div>
+
+        {/* Sync Sources */}
+        <div className="border-t border-[#E9E9E7] p-2 flex gap-1.5">
+          <button
+            type="button"
+            onClick={syncSources}
+            disabled={syncingSources}
+            className="flex h-8 w-full items-center justify-center gap-2 rounded-md bg-[#2383E2] px-3 text-sm font-medium text-white transition-colors hover:bg-[#0077D4] disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {syncingSources ? (
+              <>
+                <Loader2 size={14} className="animate-spin" />
+                Syncing...
+              </>
+            ) : (
+              <>
+                <ArrowUpDown size={14} />
+                Sync Sources
+              </>
+            )}
+          </button>
+          <button onClick={()=>setSourceDropdownOpen(false)} className="border border-red-200 text-red-600 rounded-md px-2 py-1">
+            <XIcon size={14} />
+          </button>
+        </div>
+      </div>
+    )}
+  </div>
+</div>
         {/* Status */}
         <div className={`${wrapperClasses} relative status-filter-container`}>
           <MobileLabel text="Status" />
@@ -851,17 +1114,10 @@ const handleBulkStatusTagUpdated = async (data) => {
         </div>
 
         {/* Source */}
-        <div className={wrapperClasses}>
-          <MobileLabel text="Source" />
-          <select
-            value={sourceFilter}
-            onChange={(e) => setSourceFilter(e.target.value)}
-            className={controlClasses}
-          >
-            <option value="All">All sources</option>
-            {SOURCE_TYPES.map(s => <option key={s} value={s}>{s}</option>)}
-          </select>
-        </div>
+      
+{/* Searchable Source Dropdown */}
+
+
 
         {/* Counsellor */}
         {session?.user?.role !== "counsellor" && (
@@ -1216,8 +1472,20 @@ const handleBulkStatusTagUpdated = async (data) => {
               <HeadCell icon={CircleDot}>Status</HeadCell>
               <HeadCell icon={Tag}>Tag</HeadCell>
               <HeadCell icon={UserRound}>Assigned to</HeadCell>
-              <HeadCell icon={CalendarDays}>Created</HeadCell>
-              <HeadCell icon={CalendarDays}>Last Worked</HeadCell>
+              <SortHeadCell
+  icon={CalendarDays}
+  direction={sort === "newest" ? "desc" : sort === "oldest" ? "asc" : null}
+  onClick={() => toggleSort("newest", "oldest")}
+>
+  Created
+</SortHeadCell>
+<SortHeadCell
+  icon={CalendarDays}
+  direction={sort === "updated_newest" ? "desc" : sort === "updated_oldest" ? "asc" : null}
+  onClick={() => toggleSort("updated_newest", "updated_oldest")}
+>
+  Last Worked
+</SortHeadCell>
               <HeadCell icon={MessageSquare} last>Last comment</HeadCell>
             </div>
 
@@ -1282,14 +1550,33 @@ const handleBulkStatusTagUpdated = async (data) => {
                         aria-label={`Select ${lead.name}`}
                       />
                     </Cell>
-                    <Cell>
-                      <span className="truncate font-medium">{lead.name}</span>
-                      {lead.from && (
-                        <Tagged className="bg-[#FFE2DD] text-[#5D1715]">
-                          {lead.from}
-                        </Tagged>
-                      )}
-                    </Cell>
+                <Cell>
+  <span className="flex min-w-0 flex-1 items-center gap-1.5">
+    <span className="truncate font-medium">
+      {lead.name}
+    </span>
+
+    {lead.profile?.toLowerCase() === "student" && (
+      <button
+        type="button"
+        title="Rename student"
+        onClick={(e) => {
+          e.stopPropagation();
+          openRenameModal(lead);
+        }}
+        className="shrink-0 rounded p-1 text-[#787774] opacity-0 hover:bg-[#E3E2E0] hover:text-[#2383E2] group-hover:opacity-100"
+      >
+        <Pencil size={13} />
+      </button>
+    )}
+  </span>
+
+  {lead.from && (
+    <Tagged className="bg-[#FFE2DD] text-[#5D1715]">
+      {lead.from}
+    </Tagged>
+  )}
+</Cell>
 
                     <Cell>
                       {lead.phone ? (
@@ -1626,7 +1913,15 @@ const handleBulkStatusTagUpdated = async (data) => {
           </div>
         </div>
       )}
-
+<RenameStudentModal
+  isOpen={showRenameModal}
+  student={renameStudent}
+  name={newStudentName}
+  setName={setNewStudentName}
+  onClose={closeRenameModal}
+  onSubmit={submitRenameStudent}
+  loading={renaming}
+/>
       {/* --- BULK WHATSAPP MODAL --- */}
       {isBulkWhatsAppOpen && (
   <BulkWhatsAppModal

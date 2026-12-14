@@ -2,16 +2,18 @@
 
 import BackButton from "@/lib/BackButton";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import AdsChatbot from "@/component/NewComp/AdsChatbot";
+import { LatestStatusPanel, TagPanel, TagFilterBar, TagChips, scopeToTag } from "@/component/NewComp/TagStatusInsights";
+import AdsStatusTable from "@/component/NewComp/AdsStatusTable";
+import { statusColor } from "@/lib/adsStatus";
 
 /* ------------------------------------------------------------------ */
 /*  Facebook Ads dashboard                                             */
-/*  Same layout as before, plus:                                       */
 /*   • Active / Inactive status on every ad, campaign and budget       */
-/*   • Active / Inactive filter in the header (filters everything)     */
-/*   • Budget panel: where the daily budget goes and what it returns   */
-/*   • Running vs stopped comparison (with budget)                     */
-/*   • Budget columns in the All ads table                             */
-/*   • "Budget check" insight card                                     */
+/*   • Active / Inactive filter + Tag filter in the header             */
+/*   • Budget panel + Running vs stopped comparison                    */
+/*   • Tag performance + Latest lead status panels                     */
+/*   • Ads assistant chatbot (reads the same data)                     */
 /* ------------------------------------------------------------------ */
 
 const COLORS = {
@@ -167,7 +169,7 @@ function Panel({ title, subtitle, right, children, className = "", dark = false 
 }
 
 function Pill({ status }) {
-  const c = COLORS[status] || "#64748b";
+  const c = statusColor(status);
   return (
     <span className="inline-flex max-w-full items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium" style={{ background: `${c}1a`, color: c }}>
       <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: c }} />
@@ -262,7 +264,7 @@ function Donut({ counts, total }) {
             const dashOffset = offset;
             offset += len;
             return (
-              <circle key={k} cx="80" cy="80" r={R} fill="none" stroke={COLORS[k] || "#94a3b8"} strokeWidth="16"
+              <circle key={k} cx="80" cy="80" r={R} fill="none" stroke={statusColor(k)} strokeWidth="16"
                 strokeDasharray={`${Math.max(len - 1.5, 0)} ${C}`} strokeDashoffset={-dashOffset} transform="rotate(-90 80 80)" strokeLinecap="butt">
                 <title>{`${k}: ${num(v)} (${pctText(v, total, 1)})`}</title>
               </circle>
@@ -285,11 +287,11 @@ function StatusBars({ counts, total }) {
       {entries.map(([k, v]) => (
         <li key={k} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1">
           <span className="flex min-w-0 items-center gap-2 text-xs text-slate-600">
-            <span className="h-2.5 w-2.5 shrink-0 rounded-[4px]" style={{ background: COLORS[k] || "#94a3b8" }} />
+            <span className="h-2.5 w-2.5 shrink-0 rounded-[4px]" style={{ background: statusColor(k) }} />
             <span className="truncate">{k}</span>
           </span>
           <span className="text-xs font-semibold tabular-nums text-slate-900">{num(v)} · {pctText(v, total, 0)}</span>
-          <div className="col-span-2"><Bar value={v} max={max} color={COLORS[k] || "#94a3b8"} height="h-1.5" /></div>
+          <div className="col-span-2"><Bar value={v} max={max} color={statusColor(k)} height="h-1.5" /></div>
         </li>
       ))}
     </ul>
@@ -931,6 +933,7 @@ function InsightsPanel({ total, invalid, topWins, topQuality, topPending, mostIn
   const winM = topWins ? adMetrics(topWins) : null;
   const hasWin = winM && winM.won > 0;
   const qm = topQuality ? adMetrics(topQuality) : null;
+  const staleNew = Number(topPending?.staleNew) || 0;
 
   return (
     <div>
@@ -953,7 +956,9 @@ function InsightsPanel({ total, invalid, topWins, topQuality, topPending, mostIn
           ad={hasPending ? topPending : null}
           title={hasPending ? `${num(pm.pending)} leads in ${topPending.adName} are waiting for contact` : "Nothing waiting"}
           metric={hasPending ? `${num(pm.pending)} pending` : undefined}
-          detail={hasPending ? "This is the biggest single queue. New Lead + Call Back leads go cold fastest — work this list before launching anything new." : "No pending leads in the current results."}
+          detail={hasPending
+            ? `This is the biggest single queue${staleNew ? `, and ${num(staleNew)} of its new leads have had no contact for over 24 hours` : ""}. New Lead + Call Back leads go cold fastest — work this list before launching anything new.`
+            : "No pending leads in the current results."}
           actionLabel={hasPending ? "Open pending ad →" : undefined}
           onAction={hasPending ? () => pick(topPending) : undefined}
         />
@@ -1024,6 +1029,7 @@ export default function FacebookAdsPage() {
   const [data, setData] = useState(null);
   const [search, setSearch] = useState("");
   const [stateFilter, setStateFilter] = useState("all");
+  const [tagFilter, setTagFilter] = useState("all");
   const [selectedAdId, setSelectedAdId] = useState("");
   const [leadStatus, setLeadStatus] = useState("All");
   const [loading, setLoading] = useState(true);
@@ -1054,6 +1060,7 @@ export default function FacebookAdsPage() {
       const res = await fetch(`/api/facebook-ads?${new URLSearchParams({ adId })}`, { cache: "no-store" });
       const json = await res.json();
       if (!res.ok || !json.success) throw new Error(json.error || "Unable to load lead details.");
+      // Keep the dashboard's `ads` list; only take the lead rows from the detail response.
       setData((current) => current ? { ...current, leads: json.leads || [], leadDetailsLimit: json.leadDetailsLimit } : json);
     } catch (e) { setError(e.message || "Unable to load lead details."); }
     finally { setDetailsLoading(false); }
@@ -1070,7 +1077,7 @@ export default function FacebookAdsPage() {
     return () => clearTimeout(timer);
   }, [search, loadStats]);
 
-  /* ---- Data. `allAds` = everything the API returned; `ads` = after the Active/Inactive filter ---- */
+  /* ---- Data. `allAds` = everything the API returned; `ads` = after the Active/Inactive + Tag filters ---- */
 
   const allAds = data?.ads || [];
 
@@ -1080,9 +1087,12 @@ export default function FacebookAdsPage() {
     return c;
   }, [allAds]);
 
-  const ads = useMemo(() => (stateFilter === "all" ? allAds : allAds.filter((a) => runState(a) === stateFilter)), [allAds, stateFilter]);
+  const ads = useMemo(() => {
+    const byState = stateFilter === "all" ? allAds : allAds.filter((a) => runState(a) === stateFilter);
+    return scopeToTag(byState, tagFilter); // re-cuts every number to leads carrying that tag
+  }, [allAds, stateFilter, tagFilter]);
 
-  // Status totals are recomputed from the visible ads so every number follows the filter.
+  // Status totals are recomputed from the visible ads so every number follows the filters.
   const sc = useMemo(() => {
     const s = {};
     for (const a of ads) for (const [k, v] of Object.entries(a.statuses || {})) s[k] = (s[k] || 0) + v;
@@ -1117,7 +1127,6 @@ export default function FacebookAdsPage() {
     .map((s, i) => ({ from: stages[i], to: s, lost: stages[i].value - s.value }))
     .sort((a, b) => b.lost - a.lost)[0], [stages]);
 
-  const statusCols = Object.keys(COLORS);
   const selectedAd = allAds.find((a) => String(a.adId) === selectedAdId);
   const recent = useMemo(() => ads.filter((a) => a.latestLead?.createdAt)
     .sort((a, b) => new Date(b.latestLead.createdAt) - new Date(a.latestLead.createdAt)).slice(0, 5), [ads]);
@@ -1127,15 +1136,16 @@ export default function FacebookAdsPage() {
   const topQuality = useMemo(() => [...ads].filter((a) => a.totalLeads >= 10).sort((a, b) => adMetrics(b).warmRate - adMetrics(a).warmRate)[0], [ads]);
   const topPending = useMemo(() => [...ads].sort((a, b) => adMetrics(b).pending - adMetrics(a).pending)[0], [ads]);
   const largestStatus = Object.entries(sc).sort((a, b) => (b[1] || 0) - (a[1] || 0))[0];
+  const staleTotal = useMemo(() => ads.reduce((t, a) => t + (Number(a.staleNew) || 0), 0), [ads]);
   const allLeads = data?.leads || [];
   const leadStatuses = useMemo(() => ["All", ...new Set(allLeads.map((l) => txt(l.status, "Unassigned")))], [allLeads]);
   const filteredLeads = leadStatus === "All" ? allLeads : allLeads.filter((l) => txt(l.status, "Unassigned") === leadStatus);
 
   const heroKpis = [
-    { label: "Total leads", value: num(total), sub: `${num(ads.length)} ads in view`, rate: null, color: "#818cf8" },
+    { label: "Total leads", value: num(total), sub: `${num(ads.length)} ads in view${tagFilter !== "all" ? ` · tag: ${tagFilter}` : ""}`, rate: null, color: "#818cf8" },
     { label: "Registered / converted", value: num(won), sub: `${pctText(won, total, 1)} win rate`, rate: pct(won, total), color: "#34d399" },
     { label: "Warm leads", value: num(warm), sub: `${pctText(warm, total, 1)} of all leads`, rate: pct(warm, total), color: "#c084fc" },
-    { label: "Awaiting contact", value: num(pending), sub: "New lead + call back — act first", rate: pct(pending, total), color: "#fbbf24" },
+    { label: "Awaiting contact", value: num(pending), sub: staleTotal > 0 && tagFilter === "all" ? `${num(staleTotal)} new leads older than 24h` : "New lead + call back — act first", rate: pct(pending, total), color: "#fbbf24" },
     { label: "Invalid leads", value: num(invalid), sub: `${pctText(invalid, total, 1)} of all leads`, rate: pct(invalid, total), color: "#f87171" },
     { label: "Active ads", value: num(counts.active), sub: `${num(counts.inactive)} inactive · ${num(counts.unknown)} unknown`, rate: pct(counts.active, counts.all), color: "#22c55e" },
     { label: "Running daily budget", value: money(activeDaily), sub: `${budgetUnits.filter((u) => u.state === "active").length} active budgets · all ads`, rate: null, color: "#0ea5e9" },
@@ -1164,7 +1174,7 @@ export default function FacebookAdsPage() {
             <div className="flex w-full flex-col gap-2 sm:flex-row xl:w-auto">
               <div className="relative min-w-0 flex-1 xl:w-72">
                 <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-800">⌕</span>
-                <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search ad, campaign or ID" className="w-full rounded-xl border border-black/15 bg-white py-2.5 pl-9 pr-3 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-indigo-400 focus:ring-4 focus:ring-indigo-500/20" />
+                <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search ad, campaign, tag or ID" className="w-full rounded-xl border border-black/15 bg-white py-2.5 pl-9 pr-3 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-indigo-400 focus:ring-4 focus:ring-indigo-500/20" />
               </div>
               <button onClick={() => loadStats(search)} disabled={loading} className="rounded-xl bg-black px-4 py-2.5 text-sm font-semibold text-slate-50 transition hover:bg-gray-900 disabled:cursor-wait disabled:opacity-60">{loading ? "Refreshing…" : "↻ Refresh"}</button>
             </div>
@@ -1187,6 +1197,9 @@ export default function FacebookAdsPage() {
             </div>
             <p className="text-xs text-slate-600">Filters the numbers, charts and tables below. Budget panels always show every status.</p>
           </div>
+
+          {/* TAG FILTER */}
+          <TagFilterBar ads={allAds} value={tagFilter} onChange={setTagFilter} />
 
           <div className="relative mt-5 grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-7">
             {heroKpis.map((k) => (
@@ -1223,6 +1236,16 @@ export default function FacebookAdsPage() {
               </div>
               <div className="min-w-0 xl:col-span-5">
                 <RunningVsStopped allAds={allAds} units={budgetUnits} />
+              </div>
+            </div>
+
+            {/* TAGS + LATEST STATUS */}
+            <div className="grid min-w-0 grid-cols-1 items-start gap-4 xl:grid-cols-12">
+              <div className="min-w-0 xl:col-span-7">
+                <TagPanel ads={allAds} activeTag={tagFilter} onPickTag={setTagFilter} />
+              </div>
+              <div className="min-w-0 xl:col-span-5">
+                <LatestStatusPanel ads={ads} onPick={openAd} />
               </div>
             </div>
 
@@ -1311,41 +1334,20 @@ export default function FacebookAdsPage() {
             </div>
 
             {/* TABLE */}
-            <Panel title="All ads" subtitle="Select any ad row to inspect its individual leads. Scroll horizontally for budgets and all status columns." right={<span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600">{num(ads.length)} ads</span>}>
-              <div className="max-h-[65vh] overflow-auto rounded-xl border border-slate-200">
-                <table className="w-full min-w-[1500px] border-collapse text-left text-sm">
-                  <thead className="sticky top-0 z-10 bg-slate-50 text-xs text-slate-600"><tr>
-                    <th className="sticky left-0 z-20 min-w-[240px] bg-slate-50 px-4 py-3 font-semibold">Ad</th>
-                    <th className="px-3 py-3 font-semibold">Running?</th>
-                    <th className="min-w-[190px] px-4 py-3 font-semibold">Campaign / ad set</th>
-                    <th className="px-3 py-3 font-semibold">Daily budget</th>
-                    <th className="px-3 py-3 font-semibold">Lifetime budget</th>
-                    <th className="px-4 py-3 text-right font-semibold">Leads</th>
-                    {statusCols.map((s) => <th key={s} className="whitespace-nowrap px-3 py-3 text-right font-semibold" style={{ color: COLORS[s] }}>{s}</th>)}
-                    <th className="whitespace-nowrap px-4 py-3 font-semibold">Latest lead</th>
-                  </tr></thead>
-                  <tbody>{ads.map((a) => {
-                    const id = String(a.adId);
-                    const bg = selectedAdId === id ? "bg-indigo-50" : "bg-white";
-                    return (
-                      <tr key={id} onClick={() => openAd(id)} className={`cursor-pointer border-t border-slate-100 transition hover:bg-indigo-50/60 ${bg}`}>
-                        <td className={`sticky left-0 px-4 py-3 ${bg}`}><div className="max-w-[220px] truncate font-medium text-slate-900">{a.adName || "Unnamed ad"}</div><div className="mt-1 font-mono text-[10px] text-slate-400">{id}</div></td>
-                        <td className="px-3 py-3"><RunBadge ad={a} showReason /></td>
-                        <td className="px-4 py-3">
-                          <div className="max-w-[220px] truncate text-slate-600" title={a.campaignName}>{a.campaignName || "—"}</div>
-                          <div className="max-w-[220px] truncate text-[11px] text-slate-400" title={a.adSetName}>{a.adSetName || ""}</div>
-                        </td>
-                        <td className="px-3 py-3"><DailyBudgetCell a={a} /></td>
-                        <td className="px-3 py-3"><LifetimeBudgetCell a={a} /></td>
-                        <td className="px-4 py-3 text-right font-semibold tabular-nums">{num(a.totalLeads)}</td>
-                        {statusCols.map((s) => { const v = Number(a.statuses?.[s]) || 0; const share = pct(v, a.totalLeads); return <td key={s} className="px-3 py-3 text-right tabular-nums" style={{ background: v ? `${COLORS[s]}${Math.round(Math.min(share * 1.3 + 8, 48)).toString(16).padStart(2, "0")}` : undefined, color: v ? "#334155" : "#cbd5e1" }}>{v || "–"}</td>; })}
-                        <td className="whitespace-nowrap px-4 py-3 text-xs text-slate-500">{fmtDate(a.latestLead?.createdAt)}</td>
-                      </tr>
-                    );
-                  })}
-                  {!ads.length && <tr><td colSpan={statusCols.length + 7} className="p-10 text-center text-slate-500">No ads match this filter or search.</td></tr>}</tbody>
-                </table>
-              </div>
+            <Panel title="All ads" subtitle="Every status and every tag, with a check that the numbers add up. Click any row to inspect its leads." right={<span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600">{num(ads.length)} ads</span>}>
+              <AdsStatusTable
+                ads={ads}
+                selectedAdId={selectedAdId}
+                onOpen={openAd}
+                fmtDate={fmtDate}
+                renderRun={(a) => <RunBadge ad={a} showReason />}
+                renderBudget={(a) => (
+                  <div className="space-y-1.5">
+                    <DailyBudgetCell a={a} />
+                    {lifetimeBudget(a).value > 0 && <LifetimeBudgetCell a={a} />}
+                  </div>
+                )}
+              />
             </Panel>
 
             {/* LEAD DETAILS */}
@@ -1368,8 +1370,20 @@ export default function FacebookAdsPage() {
                   </div>
                   {detailsLoading ? <div className="h-40 animate-pulse rounded-xl bg-slate-100" /> : filteredLeads.length === 0 ? <p className="py-8 text-center text-sm text-slate-500">No leads match this filter for this ad.</p> : (
                     <div className="max-h-[60vh] overflow-auto rounded-xl border border-slate-200">
-                      <table className="w-full min-w-[900px] text-left text-sm"><thead className="sticky top-0 bg-slate-50 text-xs text-slate-600"><tr>{["Name", "Phone", "Email", "Course", "Status", "Assigned to", "Created"].map((h) => <th key={h} className="px-4 py-3 font-semibold">{h}</th>)}</tr></thead>
-                        <tbody>{filteredLeads.map((l, i) => <tr key={txt(l._id, i)} className="border-t border-slate-100 hover:bg-slate-50"><td className="px-4 py-3 font-medium">{txt(l.name, "Unnamed")}</td><td className="whitespace-nowrap px-4 py-3">{txt(l.phone)}</td><td className="px-4 py-3">{txt(l.email)}</td><td className="px-4 py-3">{txt(l.course)}</td><td className="px-4 py-3"><Pill status={txt(l.status, "Unassigned")} /></td><td className="px-4 py-3">{txt(l.assignedTo)}</td><td className="whitespace-nowrap px-4 py-3 text-xs text-slate-500">{fmtDate(l.createdAt)}</td></tr>)}</tbody>
+                      <table className="w-full min-w-[1150px] text-left text-sm"><thead className="sticky top-0 bg-slate-50 text-xs text-slate-600"><tr>{["Name", "Phone", "Email", "Course", "Status", "Tags", "Assigned to", "Updated", "Created"].map((h) => <th key={h} className="px-4 py-3 font-semibold">{h}</th>)}</tr></thead>
+                        <tbody>{filteredLeads.map((l, i) => (
+                          <tr key={txt(l._id, i)} className="border-t border-slate-100 hover:bg-slate-50">
+                            <td className="px-4 py-3 font-medium">{txt(l.name, "Unnamed")}</td>
+                            <td className="whitespace-nowrap px-4 py-3">{txt(l.phone)}</td>
+                            <td className="px-4 py-3">{txt(l.email)}</td>
+                            <td className="px-4 py-3">{txt(l.course)}</td>
+                            <td className="px-4 py-3"><Pill status={txt(l.status, "Unassigned")} /></td>
+                            <td className="px-4 py-3"><TagChips tags={l.tags} max={4} /></td>
+                            <td className="px-4 py-3">{txt(l.assignedTo)}</td>
+                            <td className="whitespace-nowrap px-4 py-3 text-xs text-slate-500">{fmtDate(l.updatedAt)}</td>
+                            <td className="whitespace-nowrap px-4 py-3 text-xs text-slate-500">{fmtDate(l.createdAt)}</td>
+                          </tr>
+                        ))}</tbody>
                       </table>
                     </div>
                   )}
@@ -1381,6 +1395,9 @@ export default function FacebookAdsPage() {
         )}
         <footer className="pb-2 text-center text-[11px] text-slate-400">Facebook Ads analytics · Active/Inactive status and budgets come from Meta and are cached once a day · metrics reflect the data returned by your current API.</footer>
       </div>
+
+      {/* ADS ASSISTANT — reads every ad (all statuses) so it can answer about paused ads and budgets too */}
+      <AdsChatbot ads={allAds} loading={loading} onOpenAd={openAd} />
     </main>
   );
 }

@@ -583,7 +583,19 @@ export async function PATCH(request, { params }) {
       if (typeof body.name === "string" && body.name.trim()) {
         update.name = body.name.trim();
       }
+if (body.notes !== undefined) {
+  if (typeof body.notes !== "string") {
+    return fail("Batch notes must be a string");
+  }
 
+  const notes = body.notes.trim();
+
+  if (notes.length > 2000) {
+    return fail("Batch notes cannot exceed 2000 characters");
+  }
+
+  update.notes = notes;
+}
       if (body.startingDate !== undefined) {
         if (
           typeof body.startingDate !== "string" ||

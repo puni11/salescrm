@@ -546,6 +546,7 @@ export default function BatchDetails({ batchId, onBack, session }) {
       startingTime: data.startingTime || "",
       status: data.status || "upcoming",
       fee: data.fee ?? 0,
+       notes: data.notes || "",
     });
     setEditBatch(true);
   };
@@ -1208,6 +1209,7 @@ export default function BatchDetails({ batchId, onBack, session }) {
     onEdit: openStudentEditor,
     onRemove: removeStudent,
     onOpen: openStudent,
+     onOpenNotes: openStudentNotes,
     onAddPayment: openFeePayment,
     readOnly: !canManage,
     hideFinancials: !canViewFinancials,
@@ -1558,29 +1560,25 @@ export default function BatchDetails({ batchId, onBack, session }) {
                               <Status value={demo.status} />
                             </td>
 
-                            <td className="min-w-56 max-w-sm px-3 py-3">
-                              <div className="flex items-start gap-2">
-                                <div className="min-w-0 flex-1 whitespace-pre-wrap break-words text-xs text-[#37352f]">
-                                  {demo.notes?.trim() ? (
-                                    demo.notes
-                                  ) : (
-                                    <span className={`italic ${muted}`}>No notes added</span>
-                                  )}
-                                </div>
-                                {canManage && (
-                                  <Btn
-                                    type="button"
-                                    variant="ghost"
-                                    className="shrink-0 whitespace-nowrap text-xs"
-                                    onClick={() => openDemoNotes(demo)}
-                                    title={demo.notes?.trim() ? "Edit demo notes" : "Add demo notes"}
-                                  >
-                                    <Pencil size={12} />
-                                    {demo.notes?.trim() ? "Edit" : "Add notes"}
-                                  </Btn>
-                                )}
-                              </div>
-                            </td>
+                          <td className="min-w-40 max-w-[220px] px-3 py-3">
+  <button
+    type="button"
+    onClick={() => canManage && openDemoNotes(demo)}
+    className="max-w-full text-left text-xs text-[#787774] hover:text-[#2383e2]"
+    title="Click to view full notes"
+  >
+    {demo.notes?.trim() ? (
+      <span className="line-clamp-1">
+        {demo.notes.trim().split(/\s+/).slice(0, 5).join(" ")}
+        {demo.notes.trim().split(/\s+/).length > 5 ? "..." : ""}
+      </span>
+    ) : (
+      <span className="italic text-[#2383e2]">
+        + Add notes
+      </span>
+    )}
+  </button>
+</td>
                           </tr>
                         ))}
                       </tbody>
@@ -1984,6 +1982,25 @@ export default function BatchDetails({ batchId, onBack, session }) {
                   <option value="completed">Completed</option>
                 </select>
               </Field>
+              <Field label="Batch Notes">
+  <textarea
+    rows={4}
+    maxLength={2000}
+    value={batchForm.notes || ""}
+    onChange={(e) =>
+      setBatchForm({
+        ...batchForm,
+        notes: e.target.value,
+      })
+    }
+    placeholder="Add batch notes, important instructions, updates..."
+    className={`${inputClass} min-h-[110px] resize-y`}
+  />
+
+  <p className="text-right text-xs text-[#9B9A97]">
+    {(batchForm.notes || "").length}/2000 characters
+  </p>
+</Field>
             </div>
             <div className="flex justify-end gap-2 pt-2">
               <Btn type="button" variant="outline" onClick={() => setEditBatch(false)}>Cancel</Btn>
@@ -3032,6 +3049,7 @@ function StudentTable({
   onRemove,
   onOpen,
   onAddPayment,
+  onOpenNotes,
   certByStudent = {},
   readOnly = false,
   hideFinancials = false,
@@ -3069,10 +3087,10 @@ function StudentTable({
             ) : (
               <>
                 <th className="px-3 py-2 font-normal">Certification</th>
+                <th className="px-3 py-2 font-normal">Notes</th>
                 <th className="px-3 py-2 text-right font-normal">Total</th>
                 <th className="px-3 py-2 text-right font-normal">Paid</th>
                 <th className="px-3 py-2 text-right font-normal">Remaining</th>
-                <th className="px-3 py-2 font-normal">Payment</th>
               </>
             )}
             {(!readOnly || allowFeeActions) && (
@@ -3148,10 +3166,28 @@ function StudentTable({
                         <span className={muted}>—</span>
                       )}
                     </td>
+                    <td className="max-w-[200px] px-3 py-2.5">
+  <button
+    type="button"
+    onClick={() => onOpenNotes?.(student)}
+    className="max-w-full text-left text-xs text-[#787774] hover:text-[#2383e2]"
+    title="Click to view notes"
+  >
+    {student.notes?.trim() ? (
+      <span className="line-clamp-1">
+        {student.notes.trim().split(/\s+/).slice(0, 5).join(" ")}
+        {student.notes.trim().split(/\s+/).length > 5 ? "..." : ""}
+      </span>
+    ) : (
+      <span className="italic text-[#2383e2]">
+        + Add notes
+      </span>
+    )}
+  </button>
+</td>
                     <td className="px-3 py-2.5 text-right font-medium tabular-nums">{money(fees.totalFee)}</td>
                     <td className="px-3 py-2.5 text-right tabular-nums text-[#2f7d5b]">{money(fees.paidFee)}</td>
                     <td className="px-3 py-2.5 text-right tabular-nums text-[#c4554d]">{money(fees.balance)}</td>
-                    <td className="px-3 py-2.5"><Status value={student.paymentStatus} /></td>
                   </>
                 )}
                 {(!readOnly || allowFeeActions) && (

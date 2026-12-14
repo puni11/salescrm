@@ -7,6 +7,7 @@ import { ObjectId } from "mongodb";
 import welcomeHtml from "@/lib/emailHtml/welcomeHtml";
 import { getLeadAssignment } from "@/lib/leadAssignment";
 import { sendPushNotification } from "@/lib/sendPushNotification";
+
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
@@ -14,12 +15,28 @@ const corsHeaders = {
     "Content-Type, Authorization, X-Requested-With, Accept",
   "Access-Control-Max-Age": "86400",
 };
+
+// Sort options (_id keeps pagination stable when values are equal)
+const SORT_OPTIONS = {
+  newest: { createdAt: -1, _id: -1 },
+  oldest: { createdAt: 1, _id: 1 },
+  updated_newest: { updatedAt: -1, _id: -1 },
+  updated_oldest: { updatedAt: 1, _id: 1 },
+  name: { name: 1, _id: 1 },
+};
+
+// Makes user input safe to use inside $regex
+const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
 export async function GET(req) {
   try {
     const session = await getServerSession(authOptions);
-    
+
     if (!session) {
-      return NextResponse.json({ success: false, message: "You are Not Authorised" }, { status: 401 });
+      return NextResponse.json(
+        { success: false, message: "You are Not Authorised" },
+        { status: 401 }
+      );
     }
 
     const { searchParams } = new URL(req.url);
@@ -38,107 +55,118 @@ export async function GET(req) {
     const campaign = searchParams.get("campaign");
     const dateFilter = searchParams.get("dateFilter");
     const counsellorId = searchParams.get("counsellorId") || "";
-const todayFollowUp = searchParams.get("todayFollowUp") === "true";
     const skip = (page - 1) * limit;
 
     const client = await clientPromise;
     const db = client.db("sales");
 
-const query = {};
+    const query = {};
 
-if (session.user.role !== "admin") {
-  const SPECIAL_USER_ID = "6a87f6bcdde10a504a995702";
+    if (session.user.role !== "admin") {
+      const SPECIAL_USER_ID = "6a87f6bcdde10a504a995702";
 
-  const SPECIAL_COURSES = [
-    "Azure + Azure DevOps",
-    "RedHat + CKA Affordable Certification",
-    "GenAi"
-  ];
+      const SPECIAL_COURSES = [
+        "Azure + Azure DevOps",
+        "RedHat + CKA Affordable Certification",
+        "GenAi",
+      ];
 
-  // Special user can see ALL leads from both courses
-  if (session.user.id === SPECIAL_USER_ID) {
-    query.course = {
-      $in: SPECIAL_COURSES,
-    };
-  } else {
-    // Everyone else sees only their assigned leads
-    query["assignedTo._id"] = new ObjectId(session.user.id);
-  }
-}
+      // Special user can see ALL leads from these courses
+      if (session.user.id === SPECIAL_USER_ID) {
+        query.course = { $in: SPECIAL_COURSES };
+      } else {
+        // Everyone else sees only their assigned leads
+        query["assignedTo._id"] = new ObjectId(session.user.id);
+      }
+    }
 
     // Search
     if (search) {
+      const term = escapeRegex(search);
       query.$or = [
-        { name: { $regex: search, $options: "i" } },
-        { email: { $regex: search, $options: "i" } },
-        { phone: { $regex: search, $options: "i" } },
-        { profile: { $regex: search, $options: "i" } },
-        { ip: { $regex: search, $options: "i" } },
+        { name: { $regex: term, $options: "i" } },
+        { email: { $regex: term, $options: "i" } },
+        { phone: { $regex: term, $options: "i" } },
+        { profile: { $regex: term, $options: "i" } },
+        { ip: { $regex: term, $options: "i" } },
       ];
     }
 
     // Filters
     if (status) {
-  if (status === "Course Interested") {
-    query.status = {
-      $in: [
-        "Interested",
-        "Course Interested"
-      ]
-    };
-  } else {
-    query.status = status;
-  }
-}
-    if (campaign) query.campaign = campaign;
-    if (counsellorId) query["assignedTo._id"] = new ObjectId(counsellorId);
+      if (status === "Course Interested") {
+        query.status = { $in: ["Interested", "Course Interested"] };
+      } else {
+        query.status = status;
+      }
+    }
 
-    // Source Filter Logic
+    if (campaign) query.campaign = campaign;
+
+    // Counsellors cannot override their own restriction
+    if (counsellorId && session.user.role !== "counsellor") {
+      query["assignedTo._id"] = new ObjectId(counsellorId);
+    }
+
+    if (tag && tag !== "All") {
+      query.tags = tag;
+    }
+
+    // Source filter
     const SOURCE_TYPES = [
-      "Direct", "Google", "Facebook", "Instagram", "LinkedIn", "Twitter", "Referral", "GS1"
+      "Direct", "Google", "Facebook", "Instagram", "LinkedIn", "Twitter", "Referral", "GS1",
     ];
-if (tag && tag !== "All") {
-  query.tags = tag;
-}
+
     if (source && source !== "All") {
       if (source === "Referral") {
-        const excludedSources = SOURCE_TYPES.filter(s => s !== "Referral");
+        const excludedSources = SOURCE_TYPES.filter((s) => s !== "Referral");
         query.source = {
           $exists: true,
           $nin: [
-            null, "", ...excludedSources.map(s => new RegExp(`^${s}`, "i"))
-          ]
+            null,
+            "",
+            ...excludedSources.map((s) => new RegExp(`^${s}`, "i")),
+          ],
         };
       } else if (source.toLowerCase() === "instagram" || source.toLowerCase() === "ig") {
-        // 👇 NEW: Catches "Instagram", "instagram", "IG", "ig", etc.
-        query.source = { 
-          $regex: "^(Instagram|IG)", 
-          $options: "i" 
-        };
+        // Catches "Instagram", "instagram", "IG", "ig", etc.
+        query.source = { $regex: "^(Instagram|IG)", $options: "i" };
       } else {
-        query.source = { $regex: `^${source}`, $options: "i" };
+        query.source = { $regex: `^${escapeRegex(source)}`, $options: "i" };
       }
     }
-if (from !== "All") {
-  if (from === "GRRAS") {
-    query.$or = [
-      { from: { $exists: false } },
-      { from: null },
-      { from: "" },
-      { from: "GRRAS" },
-    ];
-  } else {
-    query.from = from;
-  }
-}
+
+    // Website filter ($and so it doesn't overwrite the search $or)
+    if (from !== "All") {
+      if (from === "GRRAS") {
+        query.$and = [
+          {
+            $or: [
+              { from: { $exists: false } },
+              { from: null },
+              { from: "" },
+              { from: "GRRAS" },
+            ],
+          },
+        ];
+      } else {
+        query.from = from;
+      }
+    }
+
+    // Keeps the special user inside their allowed courses
     if (course) {
-      query.course = course;
+      if (query.course?.$in && !query.course.$in.includes(course)) {
+        query.course = { $in: [] };
+      } else {
+        query.course = course;
+      }
     }
 
     // ------------------------------------------
-    // STATS PREPARATION (Base Query without dates for accurate trends)
+    // STATS PREPARATION (base query without dates for accurate trends)
     // ------------------------------------------
-    const baseQuery = { ...query }; 
+    const baseQuery = { ...query };
     const now = new Date();
     const sevenDaysAgo = new Date(now);
     sevenDaysAgo.setDate(now.getDate() - 7);
@@ -157,220 +185,156 @@ if (from !== "All") {
     }
     // Quick filters
     else if (dateFilter && dateFilter !== "All") {
-      const from = new Date();
-      if (dateFilter === "Today") from.setHours(0, 0, 0, 0);
-      else if (dateFilter === "Last3") from.setDate(now.getDate() - 3);
-      else if (dateFilter === "Last7") from.setDate(now.getDate() - 7);
-      else if (dateFilter === "Last30") from.setDate(now.getDate() - 30);
-      query.createdAt = { $gte: from };
+      const start = new Date();
+      if (dateFilter === "Today") start.setHours(0, 0, 0, 0);
+      else if (dateFilter === "Last3") start.setDate(now.getDate() - 3);
+      else if (dateFilter === "Last7") start.setDate(now.getDate() - 7);
+      else if (dateFilter === "Last30") start.setDate(now.getDate() - 30);
+      query.createdAt = { $gte: start };
     }
 
     // Sorting
-    let sortOption = { createdAt: -1 };
-    if (sort === "oldest") sortOption = { createdAt: 1 };
-    if (sort === "name") sortOption = { name: 1 };
+    const sortOption = SORT_OPTIONS[sort] || SORT_OPTIONS.newest;
 
     // ------------------------------------------
     // STATS AGGREGATION PIPELINE
     // ------------------------------------------
+    const NEW_STATUSES = ["New Lead", "untouched", "New Leads", "New"];
+    const isNew = { $in: ["$status", NEW_STATUSES] };
+    const inLast7 = { $gte: ["$createdAt", sevenDaysAgo] };
+    const inPrevious7 = {
+      $and: [
+        { $gte: ["$createdAt", fourteenDaysAgo] },
+        { $lt: ["$createdAt", sevenDaysAgo] },
+      ],
+    };
+    const countIf = (condition) => ({ $sum: { $cond: [condition, 1, 0] } });
+    const sourceMatches = (regex) => ({
+      $regexMatch: { input: { $ifNull: ["$source", ""] }, regex },
+    });
+
     const statsPipeline = [
-      { $match: baseQuery }, // Base query to ensure 7-day history is available
+      { $match: baseQuery },
       {
         $facet: {
-          // ... inside your statsPipeline $facet
           overall: [
             {
               $group: {
                 _id: null,
                 totalLeads: { $sum: 1 },
-                newLeads: {
-                  $sum: {
-                    $cond: [{ $in: ["$status", ["New Lead", "untouched", "New Leads", "New"]] }, 1, 0]
-                  }
-                },
-                // Total Leads Trends
-                c7_total: { $sum: { $cond: [{ $gte: ["$createdAt", sevenDaysAgo] }, 1, 0] } },
-                p7_total: {
-                  $sum: {
-                    $cond: [
-                      {
-                        $and: [
-                          { $gte: ["$createdAt", fourteenDaysAgo] },
-                          { $lt: ["$createdAt", sevenDaysAgo] }
-                        ]
-                      }, 1, 0
-                    ]
-                  }
-                },
-                // 👇 NEW: New Leads Trends
-                c7_newLeads: {
-                  $sum: {
-                    $cond: [
-                      {
-                        $and: [
-                          { $in: ["$status", ["New Lead", "untouched", "New Leads", "New"]] },
-                          { $gte: ["$createdAt", sevenDaysAgo] }
-                        ]
-                      }, 1, 0
-                    ]
-                  }
-                },
-                p7_newLeads: {
-                  $sum: {
-                    $cond: [
-                      {
-                        $and: [
-                          { $in: ["$status", ["New Lead", "untouched", "New Leads", "New"]] },
-                          { $gte: ["$createdAt", fourteenDaysAgo] },
-                          { $lt: ["$createdAt", sevenDaysAgo] }
-                        ]
-                      }, 1, 0
-                    ]
-                  }
-                }
-              }
-            }
+                newLeads: countIf(isNew),
+                c7_total: countIf(inLast7),
+                p7_total: countIf(inPrevious7),
+                c7_newLeads: countIf({ $and: [isNew, inLast7] }),
+                p7_newLeads: countIf({ $and: [isNew, inPrevious7] }),
+              },
+            },
           ],
           froms: [
-  {
-    $project: {
-      normalizedFrom: {
-        $cond: [
-          {
-            $or: [
-              { $eq: ["$from", null] },
-              { $eq: ["$from", ""] },
-              { $not: ["$from"] }
-            ]
-          },
-          "GRRAS",
-          "$from"
-        ]
-      }
-    }
-  },
-  {
-    $group: {
-      _id: "$normalizedFrom",
-      count: { $sum: 1 }
-    }
-  },
-  {
-    $sort: { count: -1 }
-  }
-],
+            {
+              $project: {
+                normalizedFrom: {
+                  $cond: [
+                    {
+                      $or: [
+                        { $eq: ["$from", null] },
+                        { $eq: ["$from", ""] },
+                        { $not: ["$from"] },
+                      ],
+                    },
+                    "GRRAS",
+                    "$from",
+                  ],
+                },
+              },
+            },
+            { $group: { _id: "$normalizedFrom", count: { $sum: 1 } } },
+            { $sort: { count: -1 } },
+          ],
           sources: [
             {
               $project: {
                 normalizedSource: {
                   $switch: {
                     branches: [
-                      { case: { $regexMatch: { input: { $ifNull: ["$source", ""] }, regex: /^IG$/i } }, then: "Instagram" },
-                      { case: { $regexMatch: { input: { $ifNull: ["$source", ""] }, regex: /^Instagram/i } }, then: "Instagram" },
-                      { case: { $regexMatch: { input: { $ifNull: ["$source", ""] }, regex: /^Facebook/i } }, then: "Facebook" },
-                      { case: { $regexMatch: { input: { $ifNull: ["$source", ""] }, regex: /^Google/i } }, then: "Google" },
-                      { case: { $regexMatch: { input: { $ifNull: ["$source", ""] }, regex: /^LinkedIn/i } }, then: "LinkedIn" },
-                      { case: { $regexMatch: { input: { $ifNull: ["$source", ""] }, regex: /^Twitter/i } }, then: "Twitter" },
-                      { case: { $regexMatch: { input: { $ifNull: ["$source", ""] }, regex: /^Direct/i } }, then: "Direct" },
-                      { case: { $regexMatch: { input: { $ifNull: ["$source", ""] }, regex: /^GS1/i } }, then: "GS1" },
+                      { case: sourceMatches(/^IG$/i), then: "Instagram" },
+                      { case: sourceMatches(/^Instagram/i), then: "Instagram" },
+                      { case: sourceMatches(/^Facebook/i), then: "Facebook" },
+                      { case: sourceMatches(/^Google/i), then: "Google" },
+                      { case: sourceMatches(/^LinkedIn/i), then: "LinkedIn" },
+                      { case: sourceMatches(/^Twitter/i), then: "Twitter" },
+                      { case: sourceMatches(/^Direct/i), then: "Direct" },
+                      { case: sourceMatches(/^GS1/i), then: "GS1" },
                     ],
-                    default: "Referral"
-                  }
-                }
-              }
+                    default: "Referral",
+                  },
+                },
+              },
             },
-            {
-              $group: {
-                _id: "$normalizedSource",
-                count: { $sum: 1 }
-              }
-            },
-            { $sort: { count: -1 } }
+            { $group: { _id: "$normalizedSource", count: { $sum: 1 } } },
+            { $sort: { count: -1 } },
           ],
           courses: [
             {
               $group: {
-                _id: { $cond: [{ $or: [{ $eq: ["$course", null] }, { $eq: ["$course", ""] }] }, "Unknown", "$course"] },
-                count: { $sum: 1 }
-              }
+                _id: {
+                  $cond: [
+                    { $or: [{ $eq: ["$course", null] }, { $eq: ["$course", ""] }] },
+                    "Unknown",
+                    "$course",
+                  ],
+                },
+                count: { $sum: 1 },
+              },
             },
-            { $sort: { count: -1 } }
+            { $sort: { count: -1 } },
           ],
-       statuses: [
-  {
-    $project: {
-      normalizedStatus: {
-        $switch: {
-          branches: [
+          statuses: [
             {
-              case: {
-                $in: [
-                  "$status",
-                  ["Interested", "Course Interested"]
-                ]
+              $project: {
+                normalizedStatus: {
+                  $switch: {
+                    branches: [
+                      {
+                        case: { $in: ["$status", ["Interested", "Course Interested"]] },
+                        then: "Interested",
+                      },
+                    ],
+                    default: {
+                      $cond: [
+                        { $or: [{ $eq: ["$status", null] }, { $eq: ["$status", ""] }] },
+                        "Unknown",
+                        "$status",
+                      ],
+                    },
+                  },
+                },
               },
-              then: "Interested"
-            }
+            },
+            { $group: { _id: "$normalizedStatus", count: { $sum: 1 } } },
+            { $sort: { count: -1 } },
           ],
-          default: {
-            $cond: [
-              {
-                $or: [
-                  { $eq: ["$status", null] },
-                  { $eq: ["$status", ""] }
-                ]
-              },
-              "Unknown",
-              "$status"
-            ]
-          }
-        }
-      }
-    }
-  },
-  {
-    $group: {
-      _id: "$normalizedStatus",
-      count: { $sum: 1 }
-    }
-  },
-  {
-    $sort: { count: -1 }
-  }
-]
-        }
-      }
+        },
+      },
     ];
 
-    // Execute queries in parallel for maximum performance
     const startOfToday = new Date();
-startOfToday.setHours(0, 0, 0, 0);
+    startOfToday.setHours(0, 0, 0, 0);
 
-const endOfToday = new Date();
-endOfToday.setHours(23, 59, 59, 999);
+    const endOfToday = new Date();
+    endOfToday.setHours(23, 59, 59, 999);
+
+    // Run queries in parallel
     const [contactsRaw, total, statsRaw, todayFollowUps] = await Promise.all([
-  db.collection("dm")
-    .find(query)
-    .sort(sortOption)
-    .skip(skip)
-    .limit(limit)
-    .toArray(),
+      db.collection("dm").find(query).sort(sortOption).skip(skip).limit(limit).toArray(),
+      db.collection("dm").countDocuments(query),
+      db.collection("dm").aggregate(statsPipeline).toArray(),
+      db.collection("followUp").countDocuments({
+        followUpDate: { $gte: startOfToday, $lte: endOfToday },
+      }),
+    ]);
 
-  db.collection("dm").countDocuments(query),
-
-  db.collection("dm")
-    .aggregate(statsPipeline)
-    .toArray(),
-
-  db.collection("followUp").countDocuments({
-    followUpDate: {
-      $gte: startOfToday,
-      $lte: endOfToday,
-    },
-  }),
-]);
-
-    // Format Data
+    // Format data
     const contacts = contactsRaw.map((item) => ({
       ...item,
       profile: item.profile || "",
@@ -383,15 +347,15 @@ endOfToday.setHours(23, 59, 59, 999);
       status: item.status || "New Lead",
     }));
 
-    // Format Stats
+    // Format stats
     const rawAggregate = statsRaw[0] || {};
     const overallStats = rawAggregate.overall?.[0] || {};
     const statusStats = {};
 
-for (const item of rawAggregate.statuses || []) {
-  statusStats[item._id] = item.count;
-}
-    // Trend Calculation helper
+    for (const item of rawAggregate.statuses || []) {
+      statusStats[item._id] = item.count;
+    }
+
     const calcTrend = (cur, prev) => {
       const current = cur || 0;
       const previous = prev || 0;
@@ -400,29 +364,27 @@ for (const item of rawAggregate.statuses || []) {
       return 0;
     };
 
+    const toList = (items = []) => items.map((i) => ({ name: i._id, count: i.count }));
+
     const finalStats = {
       totalLeads: {
         count: overallStats.totalLeads || 0,
-        trend: calcTrend(overallStats.c7_total, overallStats.p7_total)
+        trend: calcTrend(overallStats.c7_total, overallStats.p7_total),
       },
-      // 👇 NEW: Structured New Leads
       newLeads: {
         count: overallStats.newLeads || 0,
-        trend: calcTrend(overallStats.c7_newLeads, overallStats.p7_newLeads)
+        trend: calcTrend(overallStats.c7_newLeads, overallStats.p7_newLeads),
       },
-        statuses: statusStats,
-        todayFollowUps,
-      sources: (rawAggregate.sources || []).map(s => ({ name: s._id, count: s.count })),
-      courses: (rawAggregate.courses || []).map(c => ({ name: c._id, count: c.count })),
-      froms: (rawAggregate.froms || []).map((f) => ({
-    name: f._id,
-    count: f.count,
-  })),
-    }
+      statuses: statusStats,
+      todayFollowUps,
+      sources: toList(rawAggregate.sources),
+      courses: toList(rawAggregate.courses),
+      froms: toList(rawAggregate.froms),
+    };
 
     return NextResponse.json({
       success: true,
-      stats: finalStats, // Added to the response
+      stats: finalStats,
       data: contacts,
       pages: Math.ceil(total / limit),
       total,
@@ -446,26 +408,24 @@ export async function POST(req) {
   try {
     const body = await req.json();
     const {
-  fullName,
-  email,
-  phone,
-  profile = "",
-  consent = false,
-
-  course,
-  level = "",
-
-  source = "",
-  medium = "",
-  campaign = "",
-  term = "",
-  content = "",
-  gclid = "",
-  fbclid="",
-  landing_page="",
-  page_path="",
-  referrer="",
-} = body || {};
+      fullName,
+      email,
+      phone,
+      profile = "",
+      consent = false,
+      course,
+      level = "",
+      source = "",
+      medium = "",
+      campaign = "",
+      term = "",
+      content = "",
+      gclid = "",
+      fbclid = "",
+      landing_page = "",
+      page_path = "",
+      referrer = "",
+    } = body || {};
 
     // --- Validation ---
     const trimmedName = fullName?.trim();
@@ -476,35 +436,38 @@ export async function POST(req) {
       cleanedPhone = cleanedPhone.slice(-10);
     }
 
+    const fail = (error) =>
+      new Response(JSON.stringify({ success: false, error }), {
+        status: 400,
+        headers: corsHeaders,
+      });
+
     if (!trimmedName || !trimmedEmail || !cleanedPhone) {
-      return new Response(JSON.stringify({ success: false, error: "Name, Email and Phone are required" }), { status: 400, headers: corsHeaders });
+      return fail("Name, Email and Phone are required");
     }
-
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!emailRegex.test(trimmedEmail)) {
-      return new Response(JSON.stringify({ success: false, error: "Invalid email address" }), { status: 400, headers: corsHeaders });
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      return fail("Invalid email address");
     }
-
-    const phoneRegex = /^[6-9]\d{9}$/;
-    if (!phoneRegex.test(cleanedPhone)) {
-      return new Response(JSON.stringify({ success: false, error: "Invalid mobile number" }), { status: 400, headers: corsHeaders });
+    if (!/^[6-9]\d{9}$/.test(cleanedPhone)) {
+      return fail("Invalid mobile number");
     }
-
     if (!consent) {
-      return new Response(JSON.stringify({ success: false, error: "Consent is required" }), { status: 400, headers: corsHeaders });
+      return fail("Consent is required");
     }
 
-    // --- Visitor Details ---
+    // --- Visitor details ---
     const forwarded = req.headers.get("x-forwarded-for");
-    const ip = forwarded ? forwarded.split(",")[0] : req.headers.get("x-real-ip") || "Unknown";
+    const ip = forwarded
+      ? forwarded.split(",")[0]
+      : req.headers.get("x-real-ip") || "Unknown";
     const userAgent = req.headers.get("user-agent") || "Unknown";
 
-    // --- Database Operations ---
+    // --- Database operations ---
     const client = await clientPromise;
     const db = client.db("sales");
     const internalDb = client.db("internal");
 
-const assignedTo = await getLeadAssignment(db, internalDb, course);
+    const assignedTo = await getLeadAssignment(db, internalDb, course);
 
     const leadData = {
       name: trimmedName,
@@ -516,7 +479,7 @@ const assignedTo = await getLeadAssignment(db, internalDb, course);
       medium: medium || "",
       campaign: campaign || "",
       course: course || "",
-      level : level || "",
+      level: level || "",
       term: term || "",
       content: content || "",
       gclid: gclid || "",
@@ -531,9 +494,9 @@ const assignedTo = await getLeadAssignment(db, internalDb, course);
     };
 
     const leadsCollection = db.collection("dm");
-   const existingLead = await leadsCollection.findOne({
+    const existingLead = await leadsCollection.findOne({
       $or: [{ email: trimmedEmail }, { phone: cleanedPhone }],
-      course: course || ""
+      course: course || "",
     });
 
     let leadId;
@@ -559,73 +522,68 @@ const assignedTo = await getLeadAssignment(db, internalDb, course);
       leadId = insertResult.insertedId;
     }
 
-    // --- 2. Defer Background Task using after() ---
-    // This executes AFTER the response is sent to the client
+    // --- Background tasks (run after the response is sent) ---
     after(async () => {
       try {
         const whatsappUrl = `${process.env.WHATSAPP_API_URL}?api_key=${process.env.WHATSAPP_API}&templatename=new_form_submission&country=India&is_media=false&camp_name=form_submission&mobile_numbers=${cleanedPhone}&variables=${encodeURIComponent(`${trimmedName},${course}`)}`;
-        
-        console.log("WhatsApp URL [Background]:", whatsappUrl);
+
         const whatsappRes = await fetch(whatsappUrl);
         const whatsappData = await whatsappRes.text();
-        
+
         console.log("WhatsApp Status [Background]:", whatsappRes.status);
         console.log("WhatsApp Response [Background]:", whatsappData);
+
         await sendMail({
-      to: trimmedEmail,
-      subject: `Thank You For Your Enquiry for ${course ? course : 'Digital Marekting'} Course`,
-      html: welcomeHtml(trimmedName, course, leadId),
-    });
+          to: trimmedEmail,
+          subject: `Thank You For Your Enquiry for ${course ? course : "Digital Marketing"} Course`,
+          html: welcomeHtml(trimmedName, course, leadId),
+        });
 
-    if (assignedTo?._id) {
-      await sendPushNotification({
-        userId: assignedTo._id.toString(),
-        title: "🎯 New Lead Assigned",
-        body: `${trimmedName} has been assigned to you.`,
-        url: `https://sales.grras.com/leads`,
-      });
-    }
-    const admins = await internalDb
-      .collection("users")
-      .find({ role: "admin" })
-      .project({ _id: 1 })
-      .toArray();
+        if (assignedTo?._id) {
+          await sendPushNotification({
+            userId: assignedTo._id.toString(),
+            title: "🎯 New Lead Assigned",
+            body: `${trimmedName} has been assigned to you.`,
+            url: `https://sales.grras.com/leads`,
+          });
+        }
 
-    await Promise.all(
-      admins.map((admin) =>
-        sendPushNotification({
-          userId: admin._id.toString(),
-          title: "Attention! New Lead Received",
-          body: `${trimmedName} submitted an enquiry for ${course}.`,
-          url: `https://sales.grras.com/leads`,
-        })
-      )
-    );
+        const admins = await internalDb
+          .collection("users")
+          .find({ role: "admin" })
+          .project({ _id: 1 })
+          .toArray();
 
-
-
+        await Promise.all(
+          admins.map((admin) =>
+            sendPushNotification({
+              userId: admin._id.toString(),
+              title: "Attention! New Lead Received",
+              body: `${trimmedName} submitted an enquiry for ${course}.`,
+              url: `https://sales.grras.com/leads`,
+            })
+          )
+        );
       } catch (error) {
-        // Errors here won't crash the user's request since it already completed
-        console.error("WhatsApp API Error [Background]:", error);
+        // Errors here don't affect the request, which has already completed
+        console.error("Lead background task error:", error);
       }
     });
 
-    // --- Immediate Response ---
     return new Response(
       JSON.stringify({
         success: true,
         insertedId: leadId,
         message: isUpdate ? "Lead updated successfully" : "Lead created successfully",
       }),
-      {
-        status: isUpdate ? 200 : 201,
-        headers: corsHeaders,
-      }
+      { status: isUpdate ? 200 : 201, headers: corsHeaders }
     );
-
   } catch (error) {
     console.error("Server Error:", error);
-    return new Response(JSON.stringify({ success: false, error: "Server error. Please try again later." }), { status: 500, headers: corsHeaders });
+    return new Response(
+      JSON.stringify({ success: false, error: "Server error. Please try again later." }),
+      { status: 500, headers: corsHeaders }
+    );
   }
 }
 

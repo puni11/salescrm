@@ -494,6 +494,7 @@ export default function CallLogsPage({ id, session }) {
         {/* Toolbar */}
         <div className={`mt-8 flex flex-wrap items-center gap-2 border-b ${BORDER} pb-2`}>
           <div className="hidden flex-wrap items-center gap-2 md:flex">
+            
             {renderFilters(false)}
             {hasFilters && (
               <button
@@ -503,7 +504,9 @@ export default function CallLogsPage({ id, session }) {
                 <X size={14} />
                 Clear
               </button>
-            )}
+            )} 
+
+           
           </div>
 
           <div className="flex w-full items-center gap-2 md:ml-auto md:w-auto">

@@ -4,11 +4,15 @@ import jwt from "jsonwebtoken";
 import clientPromise from "@/lib/mongodb";
 
 const toPhone10 = (phone) => {
-  if (!phone) return "";
+  if (phone === null || phone === undefined || phone === "") {
+    return "";
+  }
 
   const digits = String(phone).replace(/\D/g, "");
 
-  return digits.length >= 10 ? digits.slice(-10) : "";
+  return digits.length >= 10
+    ? digits.slice(-10)
+    : "";
 };
 
 export async function POST(req) {
@@ -58,6 +62,18 @@ export async function POST(req) {
     };
 
     const result = await db.collection("call_logs").insertOne(callLog);
+    if (callLog.phone10) {
+  await db.collection("dm").updateMany(
+    {
+      phone: phone
+    },
+    {
+      $set: {
+        phone10: callLog.phone10
+      }
+    }
+  );
+}
 
     return NextResponse.json({
       success: true,
