@@ -392,6 +392,7 @@ const [renaming, setRenaming] = useState(false);
   };
 
   // Monthly target & achievement (admin only)
+  
   const fetchAchievementReport = async () => {
     setAchievementLoading(true);
 
@@ -414,7 +415,9 @@ const [renaming, setRenaming] = useState(false);
 
   // Always loaded for admins (panel is permanently visible); re-fetch when the month changes
   useEffect(() => {
-      fetchAchievementReport();
+    if(session.user.role==='admin') {
+      fetchAchievementReport()
+    };
     
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [achievementMonth, session?.user?.role]);
@@ -1211,7 +1214,7 @@ const handleBulkStatusTagUpdated = async (data) => {
     </p>
   </div>
 
-  <TargetsPanel
+ {session.user.role==='admin' && <TargetsPanel
     month={achievementMonth}
     setMonth={setAchievementMonth}
     report={achievementReport}
@@ -1220,7 +1223,7 @@ const handleBulkStatusTagUpdated = async (data) => {
     formatINR={formatINR}
       role={session?.user?.role}
   currentCounsellorId={session?.user?.id}
-  />
+  />}
 </div>
 </div>
     <div className="flex min-h-screen bg-white text-[#37352F] mt-0">

@@ -1,5 +1,5 @@
 'use client'
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useMemo } from "react";
 import {
   Search, Filter, X, RefreshCw, AlertCircle, ChevronLeft, ChevronRight,
   TrendingUp, TrendingDown, Minus, Activity, Clock,
@@ -7,12 +7,14 @@ import {
   User, Calendar, Phone, BookOpen,
   Smartphone,
   Headphones,
-  Cross,
   PhoneOffIcon,
 } from "lucide-react";
 import BackButton from "@/lib/BackButton";
 import { fetchCounsellors, fetchCourse } from "@/lib/helper/helper";
 import BulkWhatsAppModal from "@/component/BulkWhatsAppModal";
+import LeadAdd from "@/component/LeadAdd";
+
+const PROFILES = ["student", "fresher", "professional", "business", "other"];
 
 /* ---------- Notion-style tokens ---------- */
 const FONT =
@@ -49,6 +51,7 @@ function useDebounce(value, delay) {
   return debounced;
 }
 
+// Returns { data, error } on a response, { unauthorized } on 401/403
 const apiRequest = async (url, options = {}) => {
   try {
     const res = await fetch(url, {
@@ -65,19 +68,22 @@ const apiRequest = async (url, options = {}) => {
   }
 };
 
+// Last 10 digits of a phone number, used to match numbers across formats
+const last10 = (p) => String(p || "").replace(/\D/g, "").slice(-10);
+
 const formatDuration = (seconds) => {
   if (!seconds && seconds !== 0) return "N/A";
   return `${Math.floor(seconds / 60)}m ${Math.round(seconds % 60)}s`;
 };
+
 const formatTime2 = (seconds = 0) => {
   const totalSeconds = Math.floor(Number(seconds) || 0);
-
   const hours = Math.floor(totalSeconds / 3600);
   const minutes = Math.floor((totalSeconds % 3600) / 60);
   const secs = totalSeconds % 60;
-
   return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
 };
+
 const formatTime = (totalSeconds) => {
   if (!totalSeconds) return "0m 0s";
   return `${Math.floor(totalSeconds / 60)}m ${Math.round(totalSeconds % 60)}s`;
@@ -135,33 +141,14 @@ const TrendLine = ({ trend, label }) => {
 
 const STAT_CARDS = [
   { key: "totalCalls", label: "Total calls", icon: Activity },
-
-  {
-    key: "averageCallTime",
-    label: "Avg. call time",
-    icon: Clock,
-    format: formatTime,
-  },
-    {
-    key: "totalCallTime",
-    label: "Total Call Timing",
-    icon: Activity,
-    format: formatTime2,
-  },
-
+  { key: "averageCallTime", label: "Avg. call time", icon: Clock, format: formatTime },
+  { key: "totalCallTime", label: "Total Call Timing", icon: Activity, format: formatTime2 },
   { key: "incomingCalls", label: "Incoming", icon: PhoneIncoming },
-
   { key: "outgoingCalls", label: "Outgoing", icon: PhoneOutgoing },
-
   { key: "missedCalls", label: "Missed", icon: PhoneMissed },
-
   { key: "rejectedCalls", label: "Rejected", icon: PhoneOffIcon },
-
   { key: "otherCalls", label: "Call Drop", icon: Phone },
-
   { key: "unregisteredCalls", label: "Unregistered", icon: UserMinus },
-
-
 ];
 
 const Th = ({ icon: Icon, children }) => (
@@ -176,7 +163,11 @@ const Th = ({ icon: Icon, children }) => (
 /* ---------- Page ---------- */
 export default function CallLogsPage({ id, session }) {
   const today = new Date().toLocaleDateString("en-CA");
-  const [logs, setLogs] = useState([]);
+
+  // rawLogs = exactly what the API returned. `logs` (below) adds leads created this session.
+  const [rawLogs, setLogs] = useState([]);
+  const [createdLeads, setCreatedLeads] = useState({}); // keyed by last 10 digits of phone
+
   const [loading, setLoading] = useState(true); // logs request only
   const [error, setError] = useState(false);
   const [unauthorized, setUnauthorized] = useState(false);
@@ -186,9 +177,10 @@ export default function CallLogsPage({ id, session }) {
   const [isMobileFiltersOpen, setIsMobileFiltersOpen] = useState(false);
   const [selectedLogIds, setSelectedLogIds] = useState([]);
   const [isBulkWhatsAppOpen, setIsBulkWhatsAppOpen] = useState(false);
-
+  const [isAddLeadOpen, setIsAddLeadOpen] = useState(false);
+  const [newLeadMobile, setNewLeadMobile] = useState("");
   const [page, setPage] = useState(1);
-  const [pages, setPages] = useState(0); 
+  const [pages, setPages] = useState(0);
   const [search, setSearch] = useState("");
   const debouncedSearch = useDebounce(search, 500);
 
@@ -200,19 +192,27 @@ export default function CallLogsPage({ id, session }) {
 
   const pageSize = 20;
 
+  // Fill in lead details for calls whose lead was just created, so the row
+  // stops showing "Unknown / Not registered" even if the API can't match it yet.
+  const logs = useMemo(
+    () =>
+      rawLogs.map((log) => {
+        if (log.lead?.name) return log;
+        const key = last10(log.phone || log.lead?.phone || log.lead?.mobile);
+        const created = key ? createdLeads[key] : null;
+        return created ? { ...log, lead: { ...(log.lead || {}), ...created } } : log;
+      }),
+    [rawLogs, createdLeads]
+  );
+
   // Used to ignore responses from older requests
   const reqRef = useRef(0);
   const abortRef = useRef(null);
 
-  // FIX: counsellors loading must NOT control the table's loading state.
-  // Previously setLoading was passed in, so loading flipped to false while
-  // the logs request was still running -> "No call logs found" flashed.
   useEffect(() => {
     if (!id) fetchCounsellors(setCounsellors, () => {});
   }, [id]);
 
-  // Load courses using the same shared course API/helper as the main CRM.
-  // Keep this separate from the call-log loading state.
   useEffect(() => {
     fetchCourse(setCourses, () => {});
   }, []);
@@ -329,6 +329,78 @@ export default function CallLogsPage({ id, session }) {
     );
   };
 
+  /* ---------- Add lead ---------- */
+  const handleAddLead = async (newLeadData) => {
+    try {
+      // API does new ObjectId(counsellor), so it needs the counsellor's _id.
+      // When opened from a counsellor's own page (id set), fall back to the logged-in user.
+      const rawCounsellor =
+        newLeadData.counsellor || (id ? session?.user?.id || session?.user?._id : "");
+
+      if (!newLeadData.name || !newLeadData.phone || !rawCounsellor) {
+        alert("Please fill all required fields.");
+        return;
+      }
+
+      // If LeadAdd sent a name instead of an id, convert it using the counsellors list
+      const value = String(rawCounsellor);
+      const found = counsellors.find(
+        (c) => String(c.id || c._id) === value || c.name === value
+      );
+      const counsellorId = found ? String(found.id || found._id) : value;
+
+      const phoneToSave = String(newLeadData.phone || newLeadMobile).trim();
+
+      setLoading(true);
+
+      const formattedData = {
+        ...newLeadData,
+        phone: phoneToSave,
+        counsellor: counsellorId,
+        consent: newLeadData.consent === true || newLeadData.consent === "on",
+      };
+
+      const res = await apiRequest("/api/contact/admin", {
+        method: "POST",
+        body: JSON.stringify(formattedData),
+      });
+
+      if (res.unauthorized) {
+        throw new Error("You don't have permission to add leads.");
+      }
+
+      // apiRequest returns { data, error }, so success lives at res.data.success
+      if (res.error || !res.data?.success) {
+        const apiMessage =
+          res.data?.message ||
+          (typeof res.data?.error === "string" ? res.data.error : "") ||
+          res.message;
+        throw new Error(apiMessage || "Failed to create lead.");
+      }
+
+      // Show the new lead on every matching call row right away
+      setCreatedLeads((prev) => ({
+        ...prev,
+        [last10(phoneToSave)]: {
+          name: formattedData.name,
+          email: formattedData.email || "",
+          course: formattedData.course || "",
+          phone: phoneToSave,
+          status: "New Lead",
+        },
+      }));
+
+      setIsAddLeadOpen(false);
+      setNewLeadMobile("");
+      await fetchLogs();
+    } catch (err) {
+      console.error("Add lead error:", err);
+      alert(err.message || "Failed to create lead.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
   // Send one message per unique phone number, even if multiple calls exist.
   const selectedRecipients = (() => {
     const selected = logs.filter((log) =>
@@ -339,7 +411,7 @@ export default function CallLogsPage({ id, session }) {
     selected.forEach((log) => {
       const lead = log.lead || {};
       const phone = String(log.phone || lead.phone || lead.mobile || "").trim();
-      const normalizedPhone = phone.replace(/\\D/g, "");
+      const normalizedPhone = phone.replace(/\D/g, "");
       if (!normalizedPhone) return;
 
       unique.set(normalizedPhone, {
@@ -494,19 +566,16 @@ export default function CallLogsPage({ id, session }) {
         {/* Toolbar */}
         <div className={`mt-8 flex flex-wrap items-center gap-2 border-b ${BORDER} pb-2`}>
           <div className="hidden flex-wrap items-center gap-2 md:flex">
-            
             {renderFilters(false)}
             {hasFilters && (
               <button
                 onClick={clearFilters}
-                className={`inline-flex h-8 items-center gap-1 rounded-md px-2 text-[13px] text-[#e03e3e] transition-colors hover:bg-[#ffe2dd]/60`}
+                className="inline-flex h-8 items-center gap-1 rounded-md px-2 text-[13px] text-[#e03e3e] transition-colors hover:bg-[#ffe2dd]/60"
               >
                 <X size={14} />
                 Clear
               </button>
-            )} 
-
-           
+            )}
           </div>
 
           <div className="flex w-full items-center gap-2 md:ml-auto md:w-auto">
@@ -686,15 +755,37 @@ export default function CallLogsPage({ id, session }) {
 
                         {/* Lead */}
                         <td className="px-3 py-3 align-top">
-                          <div className="truncate text-sm font-medium" title={lead.name || log.name || ""}>
+                          <div
+                            className="truncate text-sm font-medium"
+                            title={lead.name || log.name || ""}
+                          >
                             {lead.name || log.name || "Unknown"}
                           </div>
-                          <div className={`mt-1 truncate text-xs ${MUTED}`} title={lead.email || ""}>
+
+                          <div
+                            className={`mt-1 truncate text-xs ${MUTED}`}
+                            title={lead.email || ""}
+                          >
                             {lead.email || "No email"}
                           </div>
+
                           {!lead.name && (
-                            <div className="mt-1">
+                            <div className="mt-2 flex flex-wrap items-center gap-2">
                               <Tag color="orange">Not registered</Tag>
+
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  // keep the phone exactly as it appears in the call log
+                                  setNewLeadMobile(
+                                    String(log.phone || lead.phone || lead.mobile || "").trim()
+                                  );
+                                  setIsAddLeadOpen(true);
+                                }}
+                                className="text-xs font-medium text-[#2383E2] hover:underline"
+                              >
+                                + Add New Lead
+                              </button>
                             </div>
                           )}
                         </td>
@@ -849,6 +940,18 @@ export default function CallLogsPage({ id, session }) {
           recipients={selectedRecipients}
           onClose={closeBulkWhatsApp}
           onDone={handleBulkWhatsAppDone}
+        />
+      )}
+
+      {/* Add new lead modal */}
+      {isAddLeadOpen && (
+        <LeadAdd
+          setIsAddLeadOpen={setIsAddLeadOpen}
+          handleAddLead={handleAddLead}
+          counsellors={counsellors}
+          PROFILES={PROFILES}
+          course={courses}
+          initialMobile={newLeadMobile}
         />
       )}
     </div>

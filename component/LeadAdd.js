@@ -36,6 +36,7 @@ export default function LeadAdd({
   PROFILES,
   counsellors,
   course,
+  initialMobile = "",
 }) {
   useEffect(() => {
     const onKey = (e) => {
@@ -104,15 +105,18 @@ export default function LeadAdd({
                 />
               </Property>
 
-              <Property icon={Phone} label="Phone number">
-                <input
-                  required
-                  name="phone"
-                  type="tel"
-                  placeholder="Required"
-                  className={fieldClass}
-                />
-              </Property>
+             <Property icon={Phone} label="Phone number">
+  <input
+    required
+    name="phone"
+    type="tel"
+    defaultValue={initialMobile}
+    autoComplete="tel"
+    inputMode="tel"
+    placeholder="Required"
+    className={fieldClass}
+  />
+</Property>
 
               <Property icon={BookOpen} label="Course">
                 <select required name="course" className={fieldClass}>
