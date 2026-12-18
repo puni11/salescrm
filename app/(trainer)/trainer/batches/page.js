@@ -1,7 +1,8 @@
-import BatchManager from "@/component/BatchManager";
+
 import { getServerSession } from "next-auth";
 import { redirect } from "next/navigation";
 import { authOptions } from "@/lib/authOptions";
+import BatchManager from "@/component/batches/BatchManager";
 
 
 export default async function CoursesPage() {

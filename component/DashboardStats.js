@@ -78,7 +78,7 @@ function InlineRow({ label, items }) {
 }
 
 // --- Main Minimal Stats Component ---
-export default function DashboardStats({ stats }) {
+export default function DashboardStats({ stats, openFollowups }) {
   if (!stats) return null;
 
   const grrasCount =
@@ -117,12 +117,12 @@ export default function DashboardStats({ stats }) {
         <Metric icon={Building2} label="GRRAS" value={grrasCount} />
         <Metric icon={Building2} label="AP2V" value={ap2vCount} />
         {stats.courses && stats.courses.length > 0 && (
-         <Link href='/leads?todayFollowUp=true'> <Metric
+         <button onClick={openFollowups} className="cursor-pointer"> <Metric
             icon={CalendarDays}
             label="Today follow up"
             value={stats.todayFollowUps ?? 0}
           />
-          </Link>
+          </button>
         )}
       </div>
 

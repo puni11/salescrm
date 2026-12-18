@@ -113,6 +113,7 @@ function validateBatch(body) {
     };
   }
 
+  // Validate selected tools
   if (
     !Array.isArray(tools) ||
     tools.length === 0 ||
@@ -129,23 +130,23 @@ function validateBatch(body) {
     return { error: "Duplicate tools are not allowed" };
   }
 
-  if (!Array.isArray(assignments)) {
-    return { error: "Tool-trainer assignments are required" };
-  }
+  // Trainer assignment is optional.
+  const assignmentList = Array.isArray(assignments)
+    ? assignments
+    : [];
 
-  const normalizedAssignments = [];
-  const assignedToolIds = new Set();
+  const assignmentByTool = new Map();
 
-  for (const item of assignments) {
+  for (const item of assignmentList) {
     if (
       !item ||
       typeof item.toolId !== "string" ||
-      typeof item.trainerId !== "string" ||
       !ObjectId.isValid(item.toolId) ||
-      !ObjectId.isValid(item.trainerId)
+      (item.trainerId !== undefined &&
+        typeof item.trainerId !== "string")
     ) {
       return {
-        error: "Every assignment must have valid tool and trainer IDs",
+        error: "Invalid tool-trainer assignment",
       };
     }
 
@@ -155,27 +156,29 @@ function validateBatch(body) {
       };
     }
 
-    if (assignedToolIds.has(item.toolId)) {
+    if (assignmentByTool.has(item.toolId)) {
       return {
         error: "Each tool can have only one assigned trainer",
       };
     }
 
-    assignedToolIds.add(item.toolId);
+    const trainerId = item.trainerId || "";
 
-    normalizedAssignments.push({
-      toolId: item.toolId,
-      trainerId: item.trainerId,
-    });
-  }
-
-  for (const toolId of uniqueTools) {
-    if (!assignedToolIds.has(toolId)) {
+    if (trainerId && !ObjectId.isValid(trainerId)) {
       return {
-        error: "Assign a trainer to every selected tool",
+        error: "A valid trainer ID is required",
       };
     }
+
+    assignmentByTool.set(item.toolId, trainerId);
   }
+
+  // Create an assignment record for every selected tool.
+  // Empty trainerId means no trainer has been assigned yet.
+  const normalizedAssignments = uniqueTools.map((toolId) => ({
+    toolId,
+    trainerId: assignmentByTool.get(toolId) || "",
+  }));
 
   if (!VALID_STATUSES.includes(status)) {
     return {
@@ -190,7 +193,11 @@ function validateBatch(body) {
   }
 
   const trainers = [
-    ...new Set(normalizedAssignments.map((item) => item.trainerId)),
+    ...new Set(
+      normalizedAssignments
+        .map((item) => item.trainerId)
+        .filter(Boolean)
+    ),
   ];
 
   return {
@@ -221,6 +228,7 @@ async function validateReferences(db, batch) {
     return "Selected course does not exist";
   }
 
+  // Validate tools
   const toolIds = batch.tools.map(
     (id) => new ObjectId(id)
   );
@@ -233,15 +241,26 @@ async function validateReferences(db, batch) {
     return "One or more selected tools do not exist";
   }
 
-  const trainerIds = batch.trainers.map(
+  // Only validate trainers that are actually assigned.
+  const assignedTrainerIds = [
+    ...new Set(
+      batch.toolTrainerAssignments
+        .map((item) => item.trainerId)
+        .filter(Boolean)
+    ),
+  ];
+
+  const trainerIds = assignedTrainerIds.map(
     (id) => new ObjectId(id)
   );
 
-  const foundTrainers = await db.collection("trainers")
-    .find({
-      _id: { $in: trainerIds },
-    })
-    .toArray();
+  const foundTrainers = trainerIds.length
+    ? await db.collection("trainers")
+        .find({
+          _id: { $in: trainerIds },
+        })
+        .toArray()
+    : [];
 
   if (foundTrainers.length !== trainerIds.length) {
     return "One or more selected trainers do not exist";
@@ -254,7 +273,12 @@ async function validateReferences(db, batch) {
     ])
   );
 
+  // Validate assigned trainers only.
   for (const assignment of batch.toolTrainerAssignments) {
+    if (!assignment.trainerId) {
+      continue;
+    }
+
     const trainer = trainerMap.get(assignment.trainerId);
 
     if (!trainer) {

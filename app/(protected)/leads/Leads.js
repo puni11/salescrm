@@ -47,6 +47,8 @@ import TargetsPanel from "@/component/TargetsSidebar";
 import BulkStatusTag from "@/component/BulkStatusTag";
 import BulkWhatsAppModal from "@/component/BulkWhatsAppModal";
 import RenameStudentModal from "@/component/RenameStudentModal";
+import useDailyFollowups from "@/hooks/useDailyFollowups";
+import DailyFollowupScreen from "@/component/DailyFollowupScreen";
 // --- CONSTANTS ---
 const PROFILES = ["student", "fresher", "professional", "business", "other"];
 
@@ -241,7 +243,12 @@ const [syncingSources, setSyncingSources] = useState(false);
   const [fromFilter, setFromFilter] = useState(() => fromUrl("from", "All"));
   const [searchOpen, setSearchOpen] = useState(false);
   const searchRef = useRef(null);
-
+const {followups,
+    showFollowups,
+    selectedDate,
+    changeFollowupDate,
+    openFollowups,
+    closeFollowups,} = useDailyFollowups()
   // Targets panel (left sidebar, admin only)
   const [achievementMonth, setAchievementMonth] = useState(() => {
     const now = new Date();
@@ -1227,7 +1234,7 @@ const handleBulkStatusTagUpdated = async (data) => {
     {stats && (
   <div className="flex flex-col gap-3 border-b border-[#E9E9E7] p-4 xl:flex-row xl:items-stretch">
     <div className="min-w-0 flex-1">
-      <DashboardStats stats={stats} />
+      <DashboardStats stats={stats} openFollowups={openFollowups} />
     </div>
 
      
@@ -1938,6 +1945,15 @@ const handleBulkStatusTagUpdated = async (data) => {
     }}
   />
 )}
+{showFollowups && (
+        <DailyFollowupScreen
+          followups={followups}
+          selectedDate={selectedDate}
+          onDateChange={changeFollowupDate}
+          onClose={closeFollowups}
+          session={session}
+        />
+      )}
 
       <MobileFilter
         isMobileFiltersOpen={isMobileFiltersOpen}

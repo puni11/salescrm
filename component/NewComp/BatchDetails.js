@@ -2140,7 +2140,7 @@ export default function BatchDetails({ batchId, onBack, session }) {
         >
           <form onSubmit={submitSession} className="space-y-4">
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Starting Date">
+              {!isTrainer && <Field label="Starting Date">
                 <input
                   type="date"
                   required
@@ -2157,9 +2157,9 @@ export default function BatchDetails({ batchId, onBack, session }) {
                     }))
                   }
                 />
-              </Field>
+              </Field> }
 
-              <Field label="Ending Date">
+              {!isTrainer &&<Field label="Ending Date">
                 <input
                   type="date"
                   required
@@ -2173,9 +2173,9 @@ export default function BatchDetails({ batchId, onBack, session }) {
                     }))
                   }
                 />
-              </Field>
+              </Field>}
 
-              <Field label="Tool">
+              {!isTrainer &&<Field label="Tool">
                 <select
                   className={inputClass}
                   value={sessionForm.toolId}
@@ -2188,7 +2188,7 @@ export default function BatchDetails({ batchId, onBack, session }) {
                     </option>
                   ))}
                 </select>
-              </Field>
+              </Field>}
 
               <Field label="Status">
                 <select

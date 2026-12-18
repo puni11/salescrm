@@ -15,8 +15,13 @@ const INBOX_FAST_ENDPOINT = "inbox-fast";
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
+// Counsellor local pagination
 const COUNSELLOR_BATCH_SIZE = 20;
-const MAX_FETCH_PAGES = 10;
+
+// Safety limit for upstream pagination.
+// Increase if Green Tick has more than 10,000 contacts.
+const MAX_FETCH_PAGES = 100;
+
 const UPSTREAM_PER_PAGE = 100;
 
 // ----------------------------------
@@ -34,10 +39,7 @@ const getLeadPhone = (lead) => {
   const phone10 = normalizePhone(lead?.phone10);
   const phone = normalizePhone(lead?.phone);
 
-  // Prefer phone10 only when it contains exactly 10 digits.
   if (phone10.length === 10) return phone10;
-
-  // Fall back to the original phone field.
   if (phone.length === 10) return phone;
 
   return phone10 || phone;
@@ -76,7 +78,6 @@ const extractList = (result) => {
   return { list: [], meta: {} };
 };
 
-// Extract counsellor name from assignedTo
 const getCounsellorName = (lead) => {
   const assignedTo = lead?.assignedTo;
 
@@ -96,14 +97,23 @@ const getCounsellorName = (lead) => {
 };
 
 const formatUser = (item) => {
-  const contact = item.contact || {};
+  const contact =
+    item?.contact && typeof item.contact === "object"
+      ? item.contact
+      : {};
 
   return {
-    id: item.id || item.contact_id,
+    id: item.id || item.contact_id || contact.id,
 
-    contactId: contact.id || item.contact_id || null,
+    contactId:
+      contact.id ||
+      item.contact_id ||
+      null,
 
-    name: contact.name || item.name || "Unknown",
+    name:
+      contact.name ||
+      item.name ||
+      "Unknown",
 
     mobile:
       contact.mobile ||
@@ -112,7 +122,10 @@ const formatUser = (item) => {
       item.phone ||
       "",
 
-    email: contact.email || item.email || null,
+    email:
+      contact.email ||
+      item.email ||
+      null,
 
     message:
       item.chat?.text ||
@@ -125,7 +138,9 @@ const formatUser = (item) => {
       item.message_type ||
       null,
 
-    messageTime: item.chat?.time || null,
+    messageTime:
+      item.chat?.time ||
+      null,
 
     messageStatus:
       item.chat?.status ||
@@ -134,14 +149,19 @@ const formatUser = (item) => {
       null,
 
     unreadCount: Number(
-      item.unread_count || item.unreadCount || 0
+      item.unread_count ||
+      item.unreadCount ||
+      0
     ),
 
-    lastChatTime: item.last_chat_time || null,
+    lastChatTime:
+      item.last_chat_time ||
+      null,
 
-    createdAt: item.created_at || null,
+    createdAt:
+      item.created_at ||
+      null,
 
-    // Added counsellor name
     counsellorName: null,
   };
 };
@@ -169,12 +189,74 @@ const buildCounsellorMap = (leads) => {
 };
 
 // ----------------------------------
+// Get upstream last page
+// ----------------------------------
+
+const getLastPage = (meta, currentPage, listLength, perPage) => {
+  const explicitLastPage = Number(
+    meta?.last_page ??
+    meta?.lastPage ??
+    0
+  );
+
+  if (
+    Number.isFinite(explicitLastPage) &&
+    explicitLastPage > 0
+  ) {
+    return explicitLastPage;
+  }
+
+  const total = Number(meta?.total ?? 0);
+  const metaPerPage = Number(
+    meta?.per_page ||
+    meta?.perPage ||
+    perPage
+  );
+
+  if (total > 0 && metaPerPage > 0) {
+    return Math.ceil(total / metaPerPage);
+  }
+
+  // Fallback when API doesn't provide pagination metadata.
+  return listLength >= perPage
+    ? currentPage + 1
+    : currentPage;
+};
+
+// ----------------------------------
+// Deduplicate conversations
+// ----------------------------------
+
+const deduplicateUsers = (users) => {
+  const seen = new Set();
+  const unique = [];
+
+  for (const user of users) {
+    const phone = normalizePhone(user.mobile);
+
+    const key =
+      phone ||
+      String(user.contactId || user.id || "");
+
+    if (!key || seen.has(key)) {
+      continue;
+    }
+
+    seen.add(key);
+    unique.push(user);
+  }
+
+  return unique;
+};
+
+// ----------------------------------
 // GET /api/whatsapp/panelHistory
 // ----------------------------------
 
 export async function GET(request) {
   try {
     // 1. Authentication
+
     let userId;
     let role;
 
@@ -222,6 +304,7 @@ export async function GET(request) {
     }
 
     // 2. Validate counsellor ID
+
     if (isCounsellor && !ObjectId.isValid(userId)) {
       return NextResponse.json(
         {
@@ -233,15 +316,20 @@ export async function GET(request) {
     }
 
     // 3. Query parameters
+
     const { searchParams } = new URL(request.url);
 
-    const page = Number(searchParams.get("page") || 1);
+    const page = Number(
+      searchParams.get("page") || 1
+    );
 
     const requestedPerPage = Number(
       searchParams.get("per_page") || 50
     );
 
-    const search = (searchParams.get("search") || "")
+    const search = (
+      searchParams.get("search") || ""
+    )
       .trim()
       .slice(0, 100);
 
@@ -293,11 +381,13 @@ export async function GET(request) {
     }
 
     // 4. Database
+
     const client = await clientPromise;
     const db = client.db("sales");
     const leadsCollection = db.collection("dm");
 
-    // 5. Get assigned leads and counsellor mapping
+    // 5. Get counsellor assigned leads
+
     let assignedPhoneNumbers = null;
     let counsellorNameByPhone = new Map();
 
@@ -307,7 +397,12 @@ export async function GET(request) {
       const assignedLeads = await leadsCollection
         .find(
           {
-            "assignedTo._id": counsellorObjectId,
+            "assignedTo._id": {
+              $in: [
+                counsellorObjectId,
+                userId,
+              ],
+            },
           },
           {
             projection: {
@@ -329,29 +424,12 @@ export async function GET(request) {
         }
       }
 
-      counsellorNameByPhone = buildCounsellorMap(
-        assignedLeads
-      );
-
-      if (assignedPhoneNumbers.size === 0) {
-        return NextResponse.json({
-          success: true,
-          source: "crm-filtered",
-          users: [],
-          pagination: {
-            currentPage: page,
-            lastPage: 1,
-            perPage: COUNSELLOR_BATCH_SIZE,
-            total: 0,
-            nextPage: null,
-            nextFetchPage: null,
-            hasMore: false,
-          },
-        });
-      }
+      counsellorNameByPhone =
+        buildCounsellorMap(assignedLeads);
     }
 
     // 6. Green Tick API token
+
     const token = process.env.GREEN_TICK_API_TOKEN;
 
     if (!token) {
@@ -364,7 +442,8 @@ export async function GET(request) {
       );
     }
 
-    // 7. Fetch conversations with auto-pagination
+    // 7. Configure pagination
+
     const endpoint = useFastInbox
       ? INBOX_FAST_ENDPOINT
       : HISTORY_ENDPOINT;
@@ -381,16 +460,23 @@ export async function GET(request) {
       ? MAX_FETCH_PAGES
       : 1;
 
-    let users = [];
-    let currentFetchPage = page;
+    // IMPORTANT:
+    // Counsellors always fetch from upstream page 1.
+    // Local pagination happens AFTER assignment filtering.
+    //
+    // Admin continues using the requested upstream page.
+
+    let currentFetchPage = isCounsellor ? 1 : page;
+
     let lastPage = 1;
-    let meta = {};
     let fetchedPages = 0;
 
-    while (
-      users.length < targetCount &&
-      fetchedPages < maxFetchPages
-    ) {
+    let allUsers = [];
+    let meta = {};
+
+    // 8. Fetch Green Tick pages
+
+    while (fetchedPages < maxFetchPages) {
       const url = new URL(
         `${BASE_URL}/${endpoint}`
       );
@@ -436,7 +522,8 @@ export async function GET(request) {
       if (!response.ok) {
         console.error(
           `Green Tick API failed (${endpoint}):`,
-          response.status
+          response.status,
+          result
         );
 
         return NextResponse.json(
@@ -456,7 +543,8 @@ export async function GET(request) {
 
       const formatted = extracted.list.map(formatUser);
 
-      // 8. Filter counsellor conversations
+      // 9. Filter counsellor conversations
+
       if (isCounsellor) {
         const filtered = formatted.filter((contact) => {
           const phone = normalizePhone(contact.mobile);
@@ -467,44 +555,49 @@ export async function GET(request) {
           );
         });
 
-        users.push(...filtered);
+        allUsers.push(...filtered);
       } else {
-        users.push(...formatted);
+        allUsers.push(...formatted);
       }
 
-      lastPage = Number(
-        meta.last_page ??
-        meta.lastPage ??
-        1
+      // Determine upstream pagination
+
+      lastPage = getLastPage(
+        meta,
+        currentFetchPage,
+        extracted.list.length,
+        upstreamPerPage
       );
 
       fetchedPages++;
 
-      // No more upstream pages
-      if (currentFetchPage >= lastPage) {
+      // Admin only fetches requested page
+
+      if (!isCounsellor) {
         break;
       }
 
-      // Admin only fetches one page
-      if (!isCounsellor) {
+      // All upstream pages fetched
+
+      if (currentFetchPage >= lastPage) {
         break;
       }
 
       currentFetchPage++;
     }
 
-    // 9. Limit returned conversations
-    users = users.slice(0, targetCount);
+    // 10. Deduplicate conversations
 
-    // ----------------------------------
-    // 10. Attach counsellorName
-    // ----------------------------------
+    if (isCounsellor) {
+      allUsers = deduplicateUsers(allUsers);
+    }
 
-    if (isAdmin && users.length > 0) {
-      // Get all phones from current WhatsApp page
+    // 11. Attach counsellor names for admin
+
+    if (isAdmin && allUsers.length > 0) {
       const phoneNumbers = [
         ...new Set(
-          users
+          allUsers
             .map((user) => normalizePhone(user.mobile))
             .filter(Boolean)
         ),
@@ -512,37 +605,39 @@ export async function GET(request) {
 
       if (phoneNumbers.length > 0) {
         const matchedLeads = await leadsCollection
-  .find(
-    {
-      $or: [
-        {
-          phone10: {
-            $in: phoneNumbers,
-          },
-        },
-        ...phoneNumbers.map((phone) => ({
-          phone: {
-            $regex: `${phone}$`,
-          },
-        })),
-      ],
-    },
-    {
-      projection: {
-        phone: 1,
-        phone10: 1,
-        assignedTo: 1,
-      },
-    }
-  )
-  .toArray();
+          .find(
+            {
+              $or: [
+                {
+                  phone10: {
+                    $in: phoneNumbers,
+                  },
+                },
+                ...phoneNumbers.map((phone) => ({
+                  phone: {
+                    $regex: `${phone}$`,
+                  },
+                })),
+              ],
+            },
+            {
+              projection: {
+                phone: 1,
+                phone10: 1,
+                assignedTo: 1,
+              },
+            }
+          )
+          .toArray();
 
-counsellorNameByPhone = buildCounsellorMap(matchedLeads);
+        counsellorNameByPhone =
+          buildCounsellorMap(matchedLeads);
       }
     }
 
-    // Attach counsellorName for admin and counsellor
-    users = users.map((user) => {
+    // Attach counsellorName
+
+    allUsers = allUsers.map((user) => {
       const phone = normalizePhone(user.mobile);
 
       return {
@@ -552,7 +647,64 @@ counsellorNameByPhone = buildCounsellorMap(matchedLeads);
       };
     });
 
-    // 11. Pagination metadata
+    // 12. Pagination
+
+    if (isCounsellor) {
+      // Actual number of assigned WhatsApp conversations
+
+      const total = allUsers.length;
+
+      const localLastPage = Math.max(
+        1,
+        Math.ceil(total / targetCount)
+      );
+
+      const startIndex = (page - 1) * targetCount;
+
+      const users = allUsers.slice(
+        startIndex,
+        startIndex + targetCount
+      );
+
+      const hasMore = page < localLastPage;
+
+      return NextResponse.json({
+        success: true,
+
+        source: useFastInbox
+          ? INBOX_FAST_ENDPOINT
+          : "history",
+
+        users,
+
+        pagination: {
+          currentPage: page,
+          lastPage: localLastPage,
+          perPage: targetCount,
+          total,
+
+          nextPage: hasMore
+            ? page + 1
+            : null,
+
+          nextFetchPage: hasMore
+            ? page + 1
+            : null,
+
+          hasMore,
+
+          fetchedPages,
+
+          totalAssignedPhones:
+            assignedPhoneNumbers.size,
+        },
+      });
+    }
+
+    // 13. Admin pagination
+
+    const users = allUsers.slice(0, requestedPerPage);
+
     const hasMore = currentFetchPage < lastPage;
 
     return NextResponse.json({
@@ -570,9 +722,7 @@ counsellorNameByPhone = buildCounsellorMap(matchedLeads);
 
         perPage: users.length,
 
-        total: isCounsellor
-          ? null
-          : Number(meta.total ?? users.length),
+        total: Number(meta.total ?? users.length),
 
         nextPage: hasMore
           ? currentFetchPage + 1
@@ -587,6 +737,7 @@ counsellorNameByPhone = buildCounsellorMap(matchedLeads);
         fetchedPages,
       },
     });
+
   } catch (error) {
     console.error(
       "Green Tick Messages Error:",

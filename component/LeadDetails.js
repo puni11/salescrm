@@ -1226,6 +1226,14 @@ export default function LeadDetails({
   const [assignBatchOpen, setAssignBatchOpen] = useState(false);
   const [demoModalOpen, setDemoModalOpen] = useState(false);
 
+  // A comment is required before applying any lead status change.
+  const [statusCommentOpen, setStatusCommentOpen] = useState(false);
+  const [pendingStatus, setPendingStatus] = useState("");
+  const [pendingStatusAction, setPendingStatusAction] = useState("");
+  const [statusComment, setStatusComment] = useState("");
+  const [statusCommentError, setStatusCommentError] = useState("");
+  const [savingStatus, setSavingStatus] = useState(false);
+
   const currentTags = Array.isArray(selectedLead.tags) ? selectedLead.tags : [];
   const availableTags = STATUS_TAGS[selectedLead.status || "New Lead"] || [];
 
@@ -1233,32 +1241,82 @@ export default function LeadDetails({
     updateLeadStatus(getLeadId(selectedLead), status, tags);
   };
 
+  const openStatusComment = (status, action = "") => {
+    setPendingStatus(status);
+    setPendingStatusAction(action);
+    setStatusComment("");
+    setStatusCommentError("");
+    setStatusCommentOpen(true);
+  };
+
   const handlePrimaryStatus = (status) => {
     setIsLeadStatusOpen(false);
     setIsTagMenuOpen(false);
 
-    if (status === "Registered") {
-      setAssignBatchOpen(true);
+    if (status === currentStatus) return;
+
+    // Do not apply the status until the required comment has been saved.
+    openStatusComment(status);
+  };
+
+  const submitStatusChange = async (event) => {
+    event.preventDefault();
+
+    const comment = statusComment.trim();
+    if (!comment) {
+      setStatusCommentError("Please add a comment before changing the status.");
       return;
     }
+    if (!pendingStatus) return;
 
-    if (status === "Other Course") {
-      saveStatusAndTags(status, []);
-      setOtherCourse(true);
-      return;
+    setSavingStatus(true);
+    setStatusCommentError("");
+
+    try {
+      // addComment must return its Promise so a failed save prevents the status update.
+      const commentResult = await addComment(getLeadId(selectedLead), comment);
+      if (commentResult === false || commentResult?.success === false) {
+        throw new Error(commentResult?.message || "Unable to save comment.");
+      }
+
+      if (pendingStatusAction === "follow_up") {
+        saveStatusAndTags("Cold", ["Follow Up"]);
+        setFollowUpOpen(true);
+      } else if (pendingStatus === "Registered") {
+        // Registered is applied only after the batch assignment succeeds.
+        setAssignBatchOpen(true);
+      } else if (pendingStatus === "Other Course") {
+        saveStatusAndTags("Other Course", []);
+        setOtherCourse(true);
+      } else {
+        const allowedTags = STATUS_TAGS[pendingStatus] || [];
+        const retainedTags = currentTags.filter((tag) => allowedTags.includes(tag));
+        saveStatusAndTags(pendingStatus, retainedTags);
+      }
+
+      setStatusCommentOpen(false);
+      setPendingStatus("");
+      setPendingStatusAction("");
+      setStatusComment("");
+    } catch (error) {
+      console.error("Status change comment failed:", error);
+      setStatusCommentError(error.message || "Unable to save comment. Please try again.");
+    } finally {
+      setSavingStatus(false);
     }
-
-    const allowedTags = STATUS_TAGS[status] || [];
-    const retainedTags = currentTags.filter((tag) => allowedTags.includes(tag));
-    saveStatusAndTags(status, retainedTags);
   };
 
  const handleTagSelection = (tag) => {
   // Follow Up retains the existing follow-up modal workflow.
   if (tag === "Follow Up" && !currentTags.includes(tag)) {
-    saveStatusAndTags("Cold", ["Follow Up"]);
     setIsTagMenuOpen(false);
-    setFollowUpOpen(true);
+    if (currentStatus === "Cold") {
+      // Adding a tag without changing the primary status does not require a status comment.
+      saveStatusAndTags("Cold", ["Follow Up"]);
+      setFollowUpOpen(true);
+    } else {
+      openStatusComment("Cold", "follow_up");
+    }
     return;
   }
 
@@ -1934,6 +1992,84 @@ export default function LeadDetails({
           </div>
         </div>
       </aside>
+
+      {/* Mandatory comment before changing a lead's status. */}
+      {statusCommentOpen && (
+        <div className="fixed inset-0 z-[300] flex items-center justify-center bg-black/40 p-4">
+          <div className="w-full max-w-md overflow-hidden rounded-xl bg-white shadow-xl">
+            <div className="border-b border-[#EBEBE8] px-5 py-4">
+              <h3 className="text-base font-semibold text-[#37352F]">Change Lead Status</h3>
+              <p className="mt-1 text-sm text-[#787774]">
+                Add a comment explaining this status change for {selectedLead.name || "this lead"}.
+              </p>
+            </div>
+
+            <form onSubmit={submitStatusChange}>
+              <div className="space-y-3 px-5 py-4">
+                <div className="flex items-center gap-2 text-sm">
+                  <span className="text-[#787774]">New status:</span>
+                  <span className={`rounded-full px-2.5 py-1 ${getStatusStyle(pendingStatus)[0]}`}>
+                    {pendingStatus}
+                  </span>
+                </div>
+
+                <div>
+                  <label className="mb-1.5 block text-sm font-medium text-[#37352F]">
+                    Reason for status change <span className="text-red-500">*</span>
+                  </label>
+                  <textarea
+                    value={statusComment}
+                    onChange={(event) => {
+                      setStatusComment(event.target.value);
+                      setStatusCommentError("");
+                    }}
+                    placeholder="Explain why you are changing this lead's status..."
+                    rows={4}
+                    maxLength={2000}
+                    autoFocus
+                    required
+                    className="w-full resize-none rounded-lg border border-[#E3E2E0] px-3 py-2.5 text-sm outline-none focus:border-[#2383E2] focus:ring-2 focus:ring-[#2383E2]/20"
+                  />
+                  <div className="mt-1 flex justify-between">
+                    <span className="text-xs text-[#9B9A97]">A comment is mandatory.</span>
+                    <span className="text-xs text-[#9B9A97]">{statusComment.length}/2000</span>
+                  </div>
+                </div>
+
+                {statusCommentError && (
+                  <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-600">
+                    {statusCommentError}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex justify-end gap-2 border-t border-[#EBEBE8] px-5 py-3">
+                <button
+                  type="button"
+                  disabled={savingStatus}
+                  onClick={() => {
+                    setStatusCommentOpen(false);
+                    setPendingStatus("");
+                    setPendingStatusAction("");
+                    setStatusComment("");
+                    setStatusCommentError("");
+                  }}
+                  className="rounded-md border border-[#E6E6E3] px-4 py-2 text-sm text-[#37352F] hover:bg-[#F7F7F5] disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingStatus || !statusComment.trim()}
+                  className="rounded-md bg-[#2383E2] px-4 py-2 text-sm font-medium text-white hover:bg-[#1674CC] disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {savingStatus ? "Saving..." : "Save Comment & Change Status"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Batch assignment. Lead becomes Registered only after the API succeeds. */}
       {assignBatchOpen && (
