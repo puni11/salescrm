@@ -1306,17 +1306,11 @@ export default function LeadDetails({
     }
   };
 
- const handleTagSelection = (tag) => {
-  // Follow Up retains the existing follow-up modal workflow.
-  if (tag === "Follow Up" && !currentTags.includes(tag)) {
+const handleTagSelection = (tag) => {
+  // Follow Up should open its scheduling modal directly.
+  if (tag === "Follow Up") {
     setIsTagMenuOpen(false);
-    if (currentStatus === "Cold") {
-      // Adding a tag without changing the primary status does not require a status comment.
-      saveStatusAndTags("Cold", ["Follow Up"]);
-      setFollowUpOpen(true);
-    } else {
-      openStatusComment("Cold", "follow_up");
-    }
+    setFollowUpOpen(true);
     return;
   }
 
@@ -1327,7 +1321,7 @@ export default function LeadDetails({
     return;
   }
 
-  // Demo Done completes the latest pending request in demoRequests.
+  // Demo Done completes the latest pending request.
   if (tag === "Demo Done" && !currentTags.includes(tag)) {
     handleDemoDone();
     return;
@@ -1339,7 +1333,6 @@ export default function LeadDetails({
   saveStatusAndTags(selectedLead.status || "New Lead", updatedTags);
   setIsTagMenuOpen(false);
 };
-
   const handleDemoDone = async () => {
     setIsTagMenuOpen(false);
 
