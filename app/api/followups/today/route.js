@@ -1,9 +1,21 @@
 
 import { NextResponse } from "next/server";
 import clientPromise from "@/lib/mongodb";
+import { getServerSession } from "next-auth";
+import { authOptions } from "@/lib/authOptions";
+import { ObjectId } from "mongodb";
 
 export async function GET(request) {
   try {
+    const session = await getServerSession(authOptions);
+
+    if (!session) {
+      return NextResponse.json(
+        { success: false, message: "You are Not Authorised" },
+        { status: 401 }
+      );
+    }
+
     const { searchParams } = new URL(request.url);
 
     // Get selected date, default to today in IST
@@ -70,53 +82,69 @@ export async function GET(request) {
     const client = await clientPromise;
     const db = client.db("sales");
 
+    const pipeline = [
+      {
+        $match: {
+          followUpDate: {
+            $gte: startOfDayIST,
+            $lt: startOfTomorrowIST,
+          },
+        },
+      },
+      {
+        $lookup: {
+          from: "dm",
+          localField: "leadId",
+          foreignField: "_id",
+          as: "lead",
+        },
+      },
+      {
+        $unwind: "$lead",
+      },
+    ];
+
+    // Counsellors can only see follow-ups for their assigned leads
+    if (session.user.role === "counsellor") {
+      pipeline.push({
+        $match: {
+          "lead.assignedTo._id": new ObjectId(session.user.id),
+        },
+      });
+    }
+
+    pipeline.push(
+      {
+        $project: {
+          _id: 1,
+          name: "$lead.name",
+          phone: "$lead.phone",
+          course: "$lead.course",
+          leadStatus: "$lead.status",
+          followUpStatus: "$status",
+          followUpDate: 1,
+          followUpTime: 1,
+          comment: 1,
+        },
+      },
+      {
+        $sort: {
+          followUpDate: 1,
+        },
+      }
+    );
+
     const followups = await db
       .collection("followUp")
-      .aggregate([
-        {
-          $match: {
-            followUpDate: {
-              $gte: startOfDayIST,
-              $lt: startOfTomorrowIST,
-            },
-          },
-        },
-        {
-          $lookup: {
-            from: "dm",
-            localField: "leadId",
-            foreignField: "_id",
-            as: "lead",
-          },
-        },
-        {
-          $unwind: "$lead",
-        },
-        {
-          $project: {
-            _id: 1,
-            name: "$lead.name",
-            phone: "$lead.phone",
-            course: "$lead.course",
-            leadStatus: "$lead.status",
-            followUpStatus: "$status",
-            followUpDate: 1,
-            followUpTime: 1,
-            comment: 1,
-          },
-        },
-        {
-          $sort: {
-            followUpDate: 1,
-          },
-        },
-      ])
+      .aggregate(pipeline)
       .toArray();
 
     return NextResponse.json({
       success: true,
       count: followups.length,
-      date: selectedDate || `${year}-${String(month + 1).padStart(2, "0")}-${String(date).padStart(2, "0")}`,
+      date:
+        selectedDate ||
+        `${year}-${String(month + 1).padStart(2, "0")}-${String(date).padStart(2, "0")}`,
       data: followups,
     });
   } catch (error) {

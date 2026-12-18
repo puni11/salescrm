@@ -326,6 +326,9 @@ export default function BatchDetails({ batchId, onBack, session }) {
 
   const [data, setData] = useState(null);
   const [sessions, setSessions] = useState([]);
+  const [batchCourses, setBatchCourses] = useState([]);
+  const [batchToolCatalogue, setBatchToolCatalogue] = useState([]);
+  const [batchTrainerCatalogue, setBatchTrainerCatalogue] = useState([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -393,23 +396,30 @@ export default function BatchDetails({ batchId, onBack, session }) {
     setLoading(true);
     setError("");
     try {
-      const [batchResult, sessionResult, certResult] = await Promise.all([
+      const canLoadEditorCatalogues = !["trainer", "placemenCell"].includes(userRole);
+      const [batchResult, sessionResult, certResult, courseResult, toolResult, trainerResult] = await Promise.all([
         request(endpoint, "GET"),
         request(sessionsEndpoint, "GET"),
-        // Certifications are extra info; a failure here should not break the page
+        // Certifications and editor catalogues are extra info; failures must not break the page.
         showsCertifications
           ? request(`${CERT_API}?batchId=${batchId}`, "GET").catch(() => null)
           : null,
+        canLoadEditorCatalogues ? request("/api/course/details", "GET").catch(() => null) : null,
+        canLoadEditorCatalogues ? request("/api/tools", "GET").catch(() => null) : null,
+        canLoadEditorCatalogues ? request("/api/trainers", "GET").catch(() => null) : null,
       ]);
       setData(batchResult.data);
       setSessions(sessionResult.data || []);
       setCertRecords(certResult?.data || []);
+      if (courseResult?.data) setBatchCourses(courseResult.data);
+      if (toolResult?.data) setBatchToolCatalogue(toolResult.data);
+      if (trainerResult?.data) setBatchTrainerCatalogue(trainerResult.data);
     } catch (err) {
       setError(err.message || "Something went wrong");
     } finally {
       setLoading(false);
     }
-  }, [batchId, endpoint, sessionsEndpoint, showsCertifications]);
+  }, [batchId, endpoint, sessionsEndpoint, showsCertifications, userRole]);
 
   useEffect(() => {
     loadBatch();
@@ -537,18 +547,75 @@ export default function BatchDetails({ batchId, onBack, session }) {
 
   const ask = (options) => setConfirm(options);
 
+  const getBatchId = (value) => {
+    if (value == null) return "";
+    if (typeof value === "object") return String(value._id || value.id || value.$oid || "");
+    return String(value);
+  };
+
   const openBatchEditor = () => {
     if (!canManage) return;
 
+    // Keep the batch's currently saved tools selected. The full catalogue is
+    // shown below so an admin can add a tool that was missed earlier.
+    const savedToolIds = [...new Set(
+      (data.tools || data.toolIds || []).map(getBatchId).filter(Boolean)
+    )];
+    const assignments = (data.toolTrainerAssignments || []).reduce((result, item) => {
+      const toolId = getBatchId(item?.toolId);
+      const trainerId = getBatchId(item?.trainerId);
+      if (toolId && trainerId && savedToolIds.includes(toolId)) result[toolId] = trainerId;
+      return result;
+    }, {});
+
     setBatchForm({
       name: data.name || "",
+      courseId: getBatchId(data.courseId),
       startingDate: data.startingDate || "",
       startingTime: data.startingTime || "",
+      endingTime: data.endingTime || "",
       status: data.status || "upcoming",
       fee: data.fee ?? 0,
-       notes: data.notes || "",
+      batchType: data.batchType || "regular",
+      isWeekEndBatch: data.isWeekEndBatch === true,
+      notes: data.notes || "",
+      tools: savedToolIds,
+      toolTrainerAssignments: assignments,
     });
     setEditBatch(true);
+  };
+
+  const toggleBatchTool = (toolId) => {
+    setBatchForm((current) => {
+      const tools = current.tools.includes(String(toolId))
+        ? current.tools.filter((id) => id !== String(toolId))
+        : [...current.tools, String(toolId)];
+      const toolTrainerAssignments = { ...current.toolTrainerAssignments };
+      if (!tools.includes(String(toolId))) delete toolTrainerAssignments[String(toolId)];
+      return { ...current, tools, toolTrainerAssignments };
+    });
+  };
+
+  const assignBatchTrainerToTool = (toolId, trainerId) => {
+    const selectedTrainer = batchTrainerCatalogue.find(
+      (trainer) => getBatchId(trainer) === String(trainerId)
+    );
+    if (trainerId && (!selectedTrainer || selectedTrainer.status !== "active")) {
+      window.alert("Only active trainers can be assigned.");
+      return;
+    }
+    if (trainerId && !(selectedTrainer.tools || []).some((id) => getBatchId(id) === String(toolId))) {
+      window.alert("This trainer does not teach this tool.");
+      return;
+    }
+
+    setBatchForm((current) => ({
+      ...current,
+      toolTrainerAssignments: {
+        ...current.toolTrainerAssignments,
+        [toolId]: trainerId || "",
+      },
+    }));
   };
 
   const openStudentEditor = (student) => {
@@ -804,7 +871,41 @@ export default function BatchDetails({ batchId, onBack, session }) {
 
   const submitBatch = (e) => {
     e.preventDefault();
-    saveAction({ action: "update_batch", ...batchForm });
+    if (!batchForm.name?.trim()) return window.alert("Enter a batch name.");
+    if (!batchForm.courseId) return window.alert("Select a course.");
+    if (!batchForm.startingDate) return window.alert("Select a starting date.");
+    if (!batchForm.tools?.length) return window.alert("Select at least one tool.");
+
+    const assignments = batchForm.tools.map((toolId) => ({
+      toolId,
+      trainerId: batchForm.toolTrainerAssignments?.[toolId] || "",
+    }));
+    const invalidAssignment = assignments.some(({ toolId, trainerId }) => {
+      if (!trainerId) return false;
+      const trainer = batchTrainerCatalogue.find((item) => getBatchId(item) === String(trainerId));
+      return !trainer || trainer.status !== "active" ||
+        !(trainer.tools || []).some((id) => getBatchId(id) === String(toolId));
+    });
+    if (invalidAssignment) {
+      return window.alert("Each trainer must be active and teach their assigned tool.");
+    }
+
+    const trainers = [...new Set(assignments.map((item) => item.trainerId).filter(Boolean))];
+    run(() => request(`/api/batches?id=${batchId}`, "PATCH", {
+      name: batchForm.name.trim(),
+      courseId: batchForm.courseId,
+      tools: batchForm.tools,
+      trainers,
+      toolTrainerAssignments: assignments,
+      startingDate: batchForm.startingDate,
+      startingTime: batchForm.startingTime,
+      endingTime: batchForm.endingTime,
+      fee: Number(batchForm.fee) || 0,
+      status: batchForm.status,
+      batchType: batchForm.batchType || "regular",
+      isWeekEndBatch: Boolean(batchForm.isWeekEndBatch),
+      notes: (batchForm.notes || "").trim(),
+    }));
   };
 
   // Send only the fields that actually changed, so toggling
@@ -1954,27 +2055,48 @@ export default function BatchDetails({ batchId, onBack, session }) {
 
       {/* ---------- Edit batch ---------- */}
       {canManage && editBatch && (
-        <Modal title="Edit batch" onClose={() => setEditBatch(false)}>
-          <form onSubmit={submitBatch} className="space-y-4">
+        <Modal title="Edit batch" onClose={() => !saving && setEditBatch(false)} width="max-w-3xl">
+          <form onSubmit={submitBatch} className="space-y-5">
             <Field label="Batch name">
-              <input required className={inputClass} value={batchForm.name}
+              <input required className={inputClass} value={batchForm.name || ""}
                 onChange={(e) => setBatchForm({ ...batchForm, name: e.target.value })} />
             </Field>
+
             <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Course">
+                <select required className={inputClass} value={batchForm.courseId || ""}
+                  onChange={(e) => setBatchForm({ ...batchForm, courseId: e.target.value })}>
+                  <option value="">Select course</option>
+                  {batchCourses.map((course) => (
+                    <option key={getBatchId(course)} value={getBatchId(course)}>{course.name}</option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="Batch type">
+                <select className={inputClass} value={batchForm.batchType || "regular"}
+                  onChange={(e) => setBatchForm({ ...batchForm, batchType: e.target.value })}>
+                  <option value="regular">Regular</option>
+                  <option value="special">Special</option>
+                </select>
+              </Field>
               <Field label="Starting date">
-                <input type="date" required className={inputClass} value={batchForm.startingDate}
+                <input type="date" required className={inputClass} value={batchForm.startingDate || ""}
                   onChange={(e) => setBatchForm({ ...batchForm, startingDate: e.target.value })} />
               </Field>
               <Field label="Starting time">
-                <input type="time" required className={inputClass} value={batchForm.startingTime}
+                <input type="time" className={inputClass} value={batchForm.startingTime || ""}
                   onChange={(e) => setBatchForm({ ...batchForm, startingTime: e.target.value })} />
               </Field>
+              <Field label="Ending time">
+                <input type="time" className={inputClass} value={batchForm.endingTime || ""}
+                  onChange={(e) => setBatchForm({ ...batchForm, endingTime: e.target.value })} />
+              </Field>
               <Field label="Batch fee">
-                <input type="number" min="0" className={inputClass} value={batchForm.fee}
+                <input type="number" min="0" className={inputClass} value={batchForm.fee ?? 0}
                   onChange={(e) => setBatchForm({ ...batchForm, fee: e.target.value })} />
               </Field>
               <Field label="Status">
-                <select className={inputClass} value={batchForm.status}
+                <select className={inputClass} value={batchForm.status || "upcoming"}
                   onChange={(e) => setBatchForm({ ...batchForm, status: e.target.value })}>
                   <option value="upcoming">Upcoming</option>
                   <option value="active">Active</option>
@@ -1982,29 +2104,76 @@ export default function BatchDetails({ batchId, onBack, session }) {
                   <option value="completed">Completed</option>
                 </select>
               </Field>
-              <Field label="Batch Notes">
-  <textarea
-    rows={4}
-    maxLength={2000}
-    value={batchForm.notes || ""}
-    onChange={(e) =>
-      setBatchForm({
-        ...batchForm,
-        notes: e.target.value,
-      })
-    }
-    placeholder="Add batch notes, important instructions, updates..."
-    className={`${inputClass} min-h-[110px] resize-y`}
-  />
-
-  <p className="text-right text-xs text-[#9B9A97]">
-    {(batchForm.notes || "").length}/2000 characters
-  </p>
-</Field>
             </div>
+
+            <label className="flex cursor-pointer items-center justify-between rounded-md border border-[#e9e9e7] px-3 py-2.5 text-sm">
+              <span>
+                <span className="font-medium">Weekend batch</span>
+                <span className={`block text-xs ${muted}`}>Enable if classes run on weekends.</span>
+              </span>
+              <input type="checkbox" className="h-4 w-4" checked={Boolean(batchForm.isWeekEndBatch)}
+                onChange={(e) => setBatchForm({ ...batchForm, isWeekEndBatch: e.target.checked })} />
+            </label>
+
+            <Field label="Batch tools">
+              <p className={`mb-2 text-xs ${muted}`}>Saved tools are preselected. You can add any other tool from the catalogue.</p>
+              {batchToolCatalogue.length ? (
+                <div className="flex flex-wrap gap-1.5 rounded-md border border-[#e9e9e7] p-3">
+                  {batchToolCatalogue.map((tool) => {
+                    const id = getBatchId(tool);
+                    const checked = (batchForm.tools || []).includes(id);
+                    return (
+                      <button type="button" key={id} onClick={() => toggleBatchTool(id)} aria-pressed={checked}
+                        className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs transition ${checked ? "bg-[#d3e5ef] text-[#183347]" : "border border-dashed border-[#d3d1cb] text-[#787774] hover:bg-[#f7f6f3]"}`}>
+                        {checked && <Check size={12} />}
+                        {tool.shortName || tool.name || "Tool"}
+                        {tool.status === "inactive" && <span className="text-[#9b9a97]">(Inactive)</span>}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : <Empty text="Unable to load the tools catalogue." />}
+            </Field>
+
+            <Field label="Tool trainers">
+              <p className={`mb-2 text-xs ${muted}`}>Trainer assignment is optional. Choose a trainer for each selected tool.</p>
+              {(batchForm.tools || []).length ? (
+                <div className={`divide-y rounded-md border ${line}`}>
+                  {batchForm.tools.map((toolId) => {
+                    const tool = batchToolCatalogue.find((item) => getBatchId(item) === String(toolId));
+                    const eligibleTrainers = batchTrainerCatalogue.filter((trainer) =>
+                      trainer.status === "active" && (trainer.tools || []).some((id) => getBatchId(id) === String(toolId))
+                    );
+                    return (
+                      <div key={toolId} className="grid gap-2 px-3 py-2.5 sm:grid-cols-2 sm:items-center">
+                        <span className="text-sm font-medium">{tool?.shortName || tool?.name || "Selected tool"}</span>
+                        <select className={inputClass} value={batchForm.toolTrainerAssignments?.[toolId] || ""}
+                          onChange={(e) => assignBatchTrainerToTool(toolId, e.target.value)}>
+                          <option value="">No trainer assigned</option>
+                          {eligibleTrainers.map((trainer) => (
+                            <option key={getBatchId(trainer)} value={getBatchId(trainer)}>{trainer.name}</option>
+                          ))}
+                        </select>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : <Empty text="Select tools to assign trainers." />}
+            </Field>
+
+            <Field label="Batch Notes">
+              <textarea rows={4} maxLength={2000} value={batchForm.notes || ""}
+                onChange={(e) => setBatchForm({ ...batchForm, notes: e.target.value })}
+                placeholder="Add batch notes, important instructions, updates..."
+                className={`${inputClass} min-h-[110px] resize-y`} />
+              <p className="text-right text-xs text-[#9B9A97]">{(batchForm.notes || "").length}/2000 characters</p>
+            </Field>
+
             <div className="flex justify-end gap-2 pt-2">
-              <Btn type="button" variant="outline" onClick={() => setEditBatch(false)}>Cancel</Btn>
-              <Btn variant="primary" disabled={saving}>{saving ? "Saving..." : "Save changes"}</Btn>
+              <Btn type="button" variant="outline" disabled={saving} onClick={() => setEditBatch(false)}>Cancel</Btn>
+              <Btn type="submit" variant="primary" disabled={saving || !(batchForm.tools || []).length}>
+                {saving ? "Saving..." : "Save changes"}
+              </Btn>
             </div>
           </form>
         </Modal>

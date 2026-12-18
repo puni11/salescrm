@@ -101,7 +101,6 @@ export default function DailyFollowupScreen({
               <input
   type="date"
   value={selectedDate || ""}
-  max={today}
   onChange={(e) => {
     const date = e.target.value;
 
@@ -116,7 +115,6 @@ export default function DailyFollowupScreen({
 
             <button
               onClick={() => shiftDate(1)}
-              disabled={!selectedDate || selectedDate >= today}
               aria-label="Next day"
               className={iconButton}
             >

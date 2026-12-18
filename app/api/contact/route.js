@@ -318,21 +318,56 @@ export async function GET(req) {
       },
     ];
 
-    const startOfToday = new Date();
-    startOfToday.setHours(0, 0, 0, 0);
+    
+const startOfToday = new Date();
+startOfToday.setHours(0, 0, 0, 0);
 
-    const endOfToday = new Date();
-    endOfToday.setHours(23, 59, 59, 999);
+const endOfToday = new Date();
+endOfToday.setHours(23, 59, 59, 999);
+
+const followUpDateQuery = {
+  followUpDate: {
+    $gte: startOfToday,
+    $lte: endOfToday,
+  },
+};
+
+// Counsellors: count follow-ups only for their assigned leads.
+// Admin and other roles: retain the overall count.
+const todayFollowUpsPromise =
+  session.user.role === "counsellor"
+    ? db.collection("followUp")
+        .aggregate([
+          { $match: followUpDateQuery },
+          {
+            $lookup: {
+              from: "dm",
+              localField: "leadId",
+              foreignField: "_id",
+              as: "lead",
+            },
+          },
+          { $unwind: "$lead" },
+          {
+            $match: {
+              "lead.assignedTo._id": new ObjectId(session.user.id),
+            },
+          },
+          { $count: "count" },
+        ])
+        .toArray()
+        .then((result) => result[0]?.count || 0)
+    : db.collection("followUp").countDocuments(followUpDateQuery);
 
     // Run queries in parallel
-    const [contactsRaw, total, statsRaw, todayFollowUps] = await Promise.all([
-      db.collection("dm").find(query).sort(sortOption).skip(skip).limit(limit).toArray(),
-      db.collection("dm").countDocuments(query),
-      db.collection("dm").aggregate(statsPipeline).toArray(),
-      db.collection("followUp").countDocuments({
-        followUpDate: { $gte: startOfToday, $lte: endOfToday },
-      }),
-    ]);
+   
+const [contactsRaw, total, statsRaw, todayFollowUps] = await Promise.all([
+  db.collection("dm").find(query).sort(sortOption).skip(skip).limit(limit).toArray(),
+  db.collection("dm").countDocuments(query),
+  db.collection("dm").aggregate(statsPipeline).toArray(),
+  todayFollowUpsPromise,
+]);
+
 
     // Format data
     const contacts = contactsRaw.map((item) => ({
