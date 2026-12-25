@@ -210,7 +210,7 @@ export default function CallLogsPage({ id, session }) {
   const abortRef = useRef(null);
 
   useEffect(() => {
-    if (!id) fetchCounsellors(setCounsellors, () => {});
+   fetchCounsellors(setCounsellors, () => {});
   }, [id]);
 
   useEffect(() => {
