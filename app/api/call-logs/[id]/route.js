@@ -1,430 +1,150 @@
 import { NextResponse } from "next/server";
 import clientPromise from "@/lib/mongodb";
 
+const TZ = "Asia/Kolkata";
+const TZ_OFFSET = "+05:30";
+const KNOWN_TYPES = ["INCOMING", "OUTGOING", "MISSED", "REJECTED"];
+const CALL_TYPE_MAP = { Inbound: "INCOMING", Outbound: "OUTGOING", Missed: "MISSED" };
+
+const escapeRegex = (text) => text.replace(/[-[\]{}()*+?.,\\^$|#\s]/g, "\\$&");
+
+const getDaysAgoSkippingSunday = (start, days) => {
+  const d = new Date(start);
+  let count = 0;
+  while (count < days) {
+    d.setDate(d.getDate() - 1);
+    if (d.getDay() !== 0) count++;
+  }
+  return d;
+};
+
+// Indexed join on phone10 (uses dm's { phone10: 1, createdAt: -1 } index)
+const leadLookup = [
+  // Calls without a phone10 must not match leads that also lack one
+  {
+    $addFields: {
+      phoneKey: {
+        $cond: [{ $gt: ["$phone10", ""] }, "$phone10", "__none__"],
+      },
+    },
+  },
+  {
+    $lookup: {
+      from: "dm",
+      localField: "phoneKey",
+      foreignField: "phone10",
+      pipeline: [
+        { $sort: { createdAt: -1 } },
+        { $limit: 1 },
+        {
+          $project: {
+            name: 1, email: 1, phone: 1, course: 1, status: 1,
+            assignedTo: 1, source: 1, createdAt: 1,
+          },
+        },
+      ],
+      as: "lead",
+    },
+  },
+  { $unwind: { path: "$lead", preserveNullAndEmptyArrays: true } },
+  { $project: { phoneKey: 0 } },
+];
+
+const duration = {
+  $convert: { input: "$duration_seconds", to: "double", onError: 0, onNull: 0 },
+};
+
+const countIf = (condition) => ({ $sum: { $cond: [condition, 1, 0] } });
+
+// One $group stage, used for the selected range and both trend windows
+const statsGroup = {
+  $group: {
+    _id: null,
+    totalCalls: { $sum: 1 },
+    totalCallTime: { $sum: duration },
+    averageCallTime: { $avg: duration },
+    incomingCalls: countIf({ $eq: ["$call_type", "INCOMING"] }),
+    outgoingCalls: countIf({ $eq: ["$call_type", "OUTGOING"] }),
+    missedCalls: countIf({ $eq: ["$call_type", "MISSED"] }),
+    rejectedCalls: countIf({ $eq: ["$call_type", "REJECTED"] }),
+    otherCalls: countIf({ $not: [{ $in: ["$call_type", KNOWN_TYPES] }] }),
+    unregisteredCalls: countIf({ $not: ["$lead._id"] }),
+  },
+};
+
+const calcTrend = (current = 0, previous = 0) => {
+  if (previous > 0) return Number((((current - previous) / previous) * 100).toFixed(2));
+  return current > 0 ? 100 : 0;
+};
+
 export async function GET(req, { params }) {
   try {
     const { id } = await params;
-
     if (!id) {
       return NextResponse.json(
-        {
-          success: false,
-          message: "Counsellor ID is required",
-        },
+        { success: false, message: "Counsellor ID is required" },
         { status: 400 }
       );
     }
 
     const { searchParams } = new URL(req.url);
-
-    const page = parseInt(searchParams.get("page") || "1");
-    const pageSize = parseInt(searchParams.get("pageSize") || "20");
-
+    const page = Math.max(1, parseInt(searchParams.get("page"), 10) || 1);
+    const pageSize = Math.min(100, Math.max(1, parseInt(searchParams.get("pageSize"), 10) || 20));
     const search = searchParams.get("search")?.trim() || "";
     const course = searchParams.get("course") || "";
     const callType = searchParams.get("callType") || "";
     const status = searchParams.get("status") || "";
-
     const from = searchParams.get("from");
     const to = searchParams.get("to");
-
     const minDuration = searchParams.get("minDuration");
     const maxDuration = searchParams.get("maxDuration");
-
     const sortBy = searchParams.get("sortBy") || "call_time";
+    const sortOrder = searchParams.get("sortOrder") === "asc" ? 1 : -1;
 
-    const sortOrder =
-      searchParams.get("sortOrder") === "asc" ? 1 : -1;
+    const fourDaysAgo = getDaysAgoSkippingSunday(new Date(), 4);
+    const eightDaysAgo = getDaysAgoSkippingSunday(fourDaysAgo, 4);
 
-    const client = await clientPromise;
-    const db = client.db("sales");
+    // Selected date range, read as Indian time
+    const range = {};
+    if (from) range.$gte = new Date(`${from}T00:00:00.000${TZ_OFFSET}`);
+    if (to) range.$lte = new Date(`${to}T23:59:59.999${TZ_OFFSET}`);
+    const hasRange = Boolean(from || to);
+    const rangeStage = { $match: hasRange ? { call_time: range } : {} };
 
-    // --------------------------------------------------
-    // DATE HELPERS
-    // --------------------------------------------------
-
-    const getDaysAgoSkippingSunday = (start, days) => {
-      const d = new Date(start);
-      let count = 0;
-
-      while (count < days) {
-        d.setDate(d.getDate() - 1);
-
-        // Sunday = 0
-        if (d.getDay() !== 0) {
-          count++;
-        }
-      }
-
-      return d;
-    };
-
-    const now = new Date();
-
-    const fourDaysAgo = getDaysAgoSkippingSunday(now, 4);
-
-    const eightDaysAgo = getDaysAgoSkippingSunday(
-      fourDaysAgo,
-      4
-    );
-
-    const pipeline = [];
-
-    // --------------------------------------------------
-    // 1. NORMALIZE CALL PHONE
-    // Handles:
-    // String
-    // Number
-    // Long
-    // Null
-    // Invalid values
-    // --------------------------------------------------
-
-    pipeline.push({
-      $addFields: {
-        normalizedPhone: {
-          $let: {
-            vars: {
-              phoneString: {
-                $convert: {
-                  input: "$phone",
-                  to: "string",
-                  onError: "",
-                  onNull: "",
-                },
-              },
-            },
-
-            in: {
-              $cond: [
-                {
-                  $eq: ["$$phoneString", ""],
-                },
-
-                null,
-
-                {
-                  $substrCP: [
-                    "$$phoneString",
-
-                    {
-                      $max: [
-                        0,
-
-                        {
-                          $subtract: [
-                            {
-                              $strLenCP:
-                                "$$phoneString",
-                            },
-
-                            10,
-                          ],
-                        },
-                      ],
-                    },
-
-                    10,
-                  ],
-                },
-              ],
-            },
-          },
-        },
-      },
-    });
-
-    // --------------------------------------------------
-    // 2. LOOKUP LEAD
-    // --------------------------------------------------
-
-    pipeline.push({
-      $lookup: {
-        from: "dm",
-
-        let: {
-          phone: "$normalizedPhone",
-        },
-
-        pipeline: [
-          // ----------------------------------------------
-          // NORMALIZE LEAD PHONE
-          // ----------------------------------------------
-
-          {
-            $addFields: {
-              normalizedPhone: {
-                $let: {
-                  vars: {
-                    phoneString: {
-                      $convert: {
-                        input: "$phone",
-                        to: "string",
-                        onError: "",
-                        onNull: "",
-                      },
-                    },
-                  },
-
-                  in: {
-                    $cond: [
-                      {
-                        $eq: [
-                          "$$phoneString",
-                          "",
-                        ],
-                      },
-
-                      null,
-
-                      {
-                        $substrCP: [
-                          "$$phoneString",
-
-                          {
-                            $max: [
-                              0,
-
-                              {
-                                $subtract: [
-                                  {
-                                    $strLenCP:
-                                      "$$phoneString",
-                                  },
-
-                                  10,
-                                ],
-                              },
-                            ],
-                          },
-
-                          10,
-                        ],
-                      },
-                    ],
-                  },
-                },
-              },
-            },
-          },
-
-          // ----------------------------------------------
-          // MATCH PHONE
-          // ----------------------------------------------
-
-          {
-            $match: {
-              $expr: {
-                $eq: [
-                  "$normalizedPhone",
-                  "$$phone",
-                ],
-              },
-            },
-          },
-
-          // ----------------------------------------------
-          // LATEST LEAD FIRST
-          // ----------------------------------------------
-
-          {
-            $sort: {
-              createdAt: -1,
-            },
-          },
-
-          {
-            $limit: 1,
-          },
-
-          // ----------------------------------------------
-          // LEAD FIELDS
-          // ----------------------------------------------
-
-          {
-            $project: {
-              _id: 1,
-              name: 1,
-              email: 1,
-              phone: 1,
-              course: 1,
-              status: 1,
-              assignedTo: 1,
-              source: 1,
-              createdAt: 1,
-            },
-          },
-        ],
-
-        as: "lead",
-      },
-    });
-
-    // --------------------------------------------------
-    // 3. UNWIND LEAD
-    // --------------------------------------------------
-
-    pipeline.push({
-      $unwind: {
-        path: "$lead",
-        preserveNullAndEmptyArrays: true,
-      },
-    });
-
-    // --------------------------------------------------
-    // 4. FILTERS
-    // --------------------------------------------------
-
-    const escapeRegex = (text) =>
-      text.replace(
-        /[-[\]{}()*+?.,\\^$|#\s]/g,
-        "\\$&"
-      );
-
-    const match = {};
-
-    // --------------------------------------------------
-    // ONLY SHOW CALLS FOR THIS COUNSELLOR
-    // --------------------------------------------------
-
-    match.userId = id;
-
-    // --------------------------------------------------
-    // CALL TYPE
-    // --------------------------------------------------
-
-    if (callType) {
-      const callTypeMap = {
-        Inbound: "INCOMING",
-        Outbound: "OUTGOING",
-        Missed: "MISSED",
-      };
-
-      match.call_type =
-        callTypeMap[callType] || callType;
+    // Filters on call_logs fields (applied before the lookup)
+    const baseMatch = { userId: id };
+    if (callType) baseMatch.call_type = CALL_TYPE_MAP[callType] || callType;
+    if (status) baseMatch.status = status;
+    if (minDuration) {
+      baseMatch.duration_seconds = { $gte: Number(minDuration) };
     }
-
-    // --------------------------------------------------
-    // STATUS
-    // --------------------------------------------------
-
-    if (status) {
-      match.status = status;
-    }
-
-    // --------------------------------------------------
-    // DATE FILTER
-    // --------------------------------------------------
-
-    if (from || to) {
-      match.call_time = {};
-
-      if (from) {
-        match.call_time.$gte = new Date(from);
-      }
-
-      if (to) {
-        const end = new Date(to);
-
-        end.setHours(
-          23,
-          59,
-          59,
-          999
-        );
-
-        match.call_time.$lte = end;
-      }
-    }
-
-    // --------------------------------------------------
-    // MIN DURATION
-    // --------------------------------------------------
-
-    if (
-      minDuration !== null &&
-      minDuration !== undefined &&
-      minDuration !== ""
-    ) {
-      match.duration_seconds = {
-        ...(match.duration_seconds || {}),
-        $gte: Number(minDuration),
-      };
-    }
-
-    // --------------------------------------------------
-    // MAX DURATION
-    // --------------------------------------------------
-
-    if (
-      maxDuration !== null &&
-      maxDuration !== undefined &&
-      maxDuration !== ""
-    ) {
-      match.duration_seconds = {
-        ...(match.duration_seconds || {}),
+    if (maxDuration) {
+      baseMatch.duration_seconds = {
+        ...baseMatch.duration_seconds,
         $lte: Number(maxDuration),
       };
     }
-
-    // --------------------------------------------------
-    // COMBINED FILTERS
-    // --------------------------------------------------
-
-    match.$and = [];
-
-    // --------------------------------------------------
-    // COURSE FILTER
-    // --------------------------------------------------
-
+    // Filters that need the lead
+    const leadFilters = [];
     if (course) {
-      match.$and.push({
-        "lead.course": {
-          $regex: escapeRegex(course),
-          $options: "i",
-        },
+      leadFilters.push({
+        "lead.course": { $regex: escapeRegex(course), $options: "i" },
       });
     }
-
-    // --------------------------------------------------
-    // GLOBAL SEARCH
-    // --------------------------------------------------
-
     if (search) {
-      const searchRegex = {
-        $regex: escapeRegex(search),
-        $options: "i",
-      };
-
-      match.$and.push({
+      const regex = { $regex: escapeRegex(search), $options: "i" };
+      leadFilters.push({
         $or: [
-          { phone: searchRegex },
-          { "lead.phone": searchRegex },
-          { "lead.name": searchRegex },
-          { "lead.email": searchRegex },
-          { "lead.course": searchRegex },
+          { phone10: regex },
+          { "lead.name": regex },
+          { "lead.email": regex },
+          { "lead.course": regex },
         ],
       });
     }
+    const leadStages = leadFilters.length ? [{ $match: { $and: leadFilters } }] : [];
 
-    // Remove empty $and
-    if (match.$and.length === 0) {
-      delete match.$and;
-    }
-
-    // --------------------------------------------------
-    // APPLY MATCH
-    // --------------------------------------------------
-
-    pipeline.push({
-      $match: match,
-    });
-
-    // --------------------------------------------------
-    // SORTING
-    // --------------------------------------------------
-
-    const allowedSortFields = {
+    const sortFields = {
       call_time: "call_time",
       duration_seconds: "duration_seconds",
       createdAt: "createdAt",
@@ -435,756 +155,99 @@ export async function GET(req, { params }) {
       course: "lead.course",
     };
 
-    const sortField =
-      allowedSortFields[sortBy] ||
-      "call_time";
-
-    pipeline.push({
-      $sort: {
-        [sortField]: sortOrder,
-      },
-    });
-
-    // --------------------------------------------------
-    // PAGINATION + STATS
-    // --------------------------------------------------
-
-    pipeline.push({
-      $facet: {
-        // ----------------------------------------------
-        // DATA
-        // ----------------------------------------------
-
-        data: [
-          {
-            $skip: (page - 1) * pageSize,
-          },
-
-          {
-            $limit: pageSize,
-          },
-
-          {
-            $project: {
-              _id: 1,
-              phone: 1,
-              call_type: 1,
-              duration_seconds: 1,
-              call_time: 1,
-              status: 1,
-              createdAt: 1,
-              userId: 1,
-
-              lead: {
-                _id: "$lead._id",
-                name: "$lead.name",
-                email: "$lead.email",
-                phone: "$lead.phone",
-                course: "$lead.course",
-                status: "$lead.status",
-                source: "$lead.source",
-                createdAt: "$lead.createdAt",
-                assignedTo: "$lead.assignedTo",
-              },
-            },
-          },
-        ],
-
-        // ----------------------------------------------
-        // STATS
-        // ----------------------------------------------
-
-        stats: [
-          {
-            $group: {
-              _id: null,
-
-              totalCalls: {
-                $sum: 1,
-              },
-
-              incomingCalls: {
-                $sum: {
-                  $cond: [
-                    {
-                      $eq: [
-                        "$call_type",
-                        "INCOMING",
-                      ],
-                    },
-                    1,
-                    0,
-                  ],
-                },
-              },
-
-              outgoingCalls: {
-                $sum: {
-                  $cond: [
-                    {
-                      $eq: [
-                        "$call_type",
-                        "OUTGOING",
-                      ],
-                    },
-                    1,
-                    0,
-                  ],
-                },
-              },
-
-              missedCalls: {
-                $sum: {
-                  $cond: [
-                    {
-                      $eq: [
-                        "$call_type",
-                        "MISSED",
-                      ],
-                    },
-                    1,
-                    0,
-                  ],
-                },
-              },
-
-              unregisteredCalls: {
-                $sum: {
-                  $cond: [
-                    {
-                      $not: ["$lead._id"],
-                    },
-                    1,
-                    0,
-                  ],
-                },
-              },
-
-              averageCallTime: {
-                $avg: "$duration_seconds",
-              },
-
-              // ------------------------------------------
-              // CURRENT 4 DAYS
-              // ------------------------------------------
-
-              c4_total: {
-                $sum: {
-                  $cond: [
-                    {
-                      $and: [
-                        {
-                          $gte: [
-                            "$call_time",
-                            fourDaysAgo,
-                          ],
-                        },
-
-                        {
-                          $ne: [
-                            {
-                              $dayOfWeek:
-                                "$call_time",
-                            },
-                            1,
-                          ],
-                        },
-                      ],
-                    },
-                    1,
-                    0,
-                  ],
-                },
-              },
-
-              c4_incoming: {
-                $sum: {
-                  $cond: [
-                    {
-                      $and: [
-                        {
-                          $gte: [
-                            "$call_time",
-                            fourDaysAgo,
-                          ],
-                        },
-
-                        {
-                          $ne: [
-                            {
-                              $dayOfWeek:
-                                "$call_time",
-                            },
-                            1,
-                          ],
-                        },
-
-                        {
-                          $eq: [
-                            "$call_type",
-                            "INCOMING",
-                          ],
-                        },
-                      ],
-                    },
-                    1,
-                    0,
-                  ],
-                },
-              },
-
-              c4_outgoing: {
-                $sum: {
-                  $cond: [
-                    {
-                      $and: [
-                        {
-                          $gte: [
-                            "$call_time",
-                            fourDaysAgo,
-                          ],
-                        },
-
-                        {
-                          $ne: [
-                            {
-                              $dayOfWeek:
-                                "$call_time",
-                            },
-                            1,
-                          ],
-                        },
-
-                        {
-                          $eq: [
-                            "$call_type",
-                            "OUTGOING",
-                          ],
-                        },
-                      ],
-                    },
-                    1,
-                    0,
-                  ],
-                },
-              },
-
-              c4_missed: {
-                $sum: {
-                  $cond: [
-                    {
-                      $and: [
-                        {
-                          $gte: [
-                            "$call_time",
-                            fourDaysAgo,
-                          ],
-                        },
-
-                        {
-                          $ne: [
-                            {
-                              $dayOfWeek:
-                                "$call_time",
-                            },
-                            1,
-                          ],
-                        },
-
-                        {
-                          $eq: [
-                            "$call_type",
-                            "MISSED",
-                          ],
-                        },
-                      ],
-                    },
-                    1,
-                    0,
-                  ],
-                },
-              },
-
-              c4_unregistered: {
-                $sum: {
-                  $cond: [
-                    {
-                      $and: [
-                        {
-                          $gte: [
-                            "$call_time",
-                            fourDaysAgo,
-                          ],
-                        },
-
-                        {
-                          $ne: [
-                            {
-                              $dayOfWeek:
-                                "$call_time",
-                            },
-                            1,
-                          ],
-                        },
-
-                        {
-                          $not: ["$lead._id"],
-                        },
-                      ],
-                    },
-                    1,
-                    0,
-                  ],
-                },
-              },
-
-              c4_avgTime: {
-                $avg: {
-                  $cond: [
-                    {
-                      $and: [
-                        {
-                          $gte: [
-                            "$call_time",
-                            fourDaysAgo,
-                          ],
-                        },
-
-                        {
-                          $ne: [
-                            {
-                              $dayOfWeek:
-                                "$call_time",
-                            },
-                            1,
-                          ],
-                        },
-                      ],
-                    },
-                    "$duration_seconds",
-                    null,
-                  ],
-                },
-              },
-
-              // ------------------------------------------
-              // PREVIOUS 4 DAYS
-              // ------------------------------------------
-
-              p4_total: {
-                $sum: {
-                  $cond: [
-                    {
-                      $and: [
-                        {
-                          $gte: [
-                            "$call_time",
-                            eightDaysAgo,
-                          ],
-                        },
-
-                        {
-                          $lt: [
-                            "$call_time",
-                            fourDaysAgo,
-                          ],
-                        },
-
-                        {
-                          $ne: [
-                            {
-                              $dayOfWeek:
-                                "$call_time",
-                            },
-                            1,
-                          ],
-                        },
-                      ],
-                    },
-                    1,
-                    0,
-                  ],
-                },
-              },
-
-              p4_incoming: {
-                $sum: {
-                  $cond: [
-                    {
-                      $and: [
-                        {
-                          $gte: [
-                            "$call_time",
-                            eightDaysAgo,
-                          ],
-                        },
-
-                        {
-                          $lt: [
-                            "$call_time",
-                            fourDaysAgo,
-                          ],
-                        },
-
-                        {
-                          $ne: [
-                            {
-                              $dayOfWeek:
-                                "$call_time",
-                            },
-                            1,
-                          ],
-                        },
-
-                        {
-                          $eq: [
-                            "$call_type",
-                            "INCOMING",
-                          ],
-                        },
-                      ],
-                    },
-                    1,
-                    0,
-                  ],
-                },
-              },
-
-              p4_outgoing: {
-                $sum: {
-                  $cond: [
-                    {
-                      $and: [
-                        {
-                          $gte: [
-                            "$call_time",
-                            eightDaysAgo,
-                          ],
-                        },
-
-                        {
-                          $lt: [
-                            "$call_time",
-                            fourDaysAgo,
-                          ],
-                        },
-
-                        {
-                          $ne: [
-                            {
-                              $dayOfWeek:
-                                "$call_time",
-                            },
-                            1,
-                          ],
-                        },
-
-                        {
-                          $eq: [
-                            "$call_type",
-                            "OUTGOING",
-                          ],
-                        },
-                      ],
-                    },
-                    1,
-                    0,
-                  ],
-                },
-              },
-
-              p4_missed: {
-                $sum: {
-                  $cond: [
-                    {
-                      $and: [
-                        {
-                          $gte: [
-                            "$call_time",
-                            eightDaysAgo,
-                          ],
-                        },
-
-                        {
-                          $lt: [
-                            "$call_time",
-                            fourDaysAgo,
-                          ],
-                        },
-
-                        {
-                          $ne: [
-                            {
-                              $dayOfWeek:
-                                "$call_time",
-                            },
-                            1,
-                          ],
-                        },
-
-                        {
-                          $eq: [
-                            "$call_type",
-                            "MISSED",
-                          ],
-                        },
-                      ],
-                    },
-                    1,
-                    0,
-                  ],
-                },
-              },
-
-              p4_unregistered: {
-                $sum: {
-                  $cond: [
-                    {
-                      $and: [
-                        {
-                          $gte: [
-                            "$call_time",
-                            eightDaysAgo,
-                          ],
-                        },
-
-                        {
-                          $lt: [
-                            "$call_time",
-                            fourDaysAgo,
-                          ],
-                        },
-
-                        {
-                          $ne: [
-                            {
-                              $dayOfWeek:
-                                "$call_time",
-                            },
-                            1,
-                          ],
-                        },
-
-                        {
-                          $not: [
-                            "$lead._id",
-                          ],
-                        },
-                      ],
-                    },
-                    1,
-                    0,
-                  ],
-                },
-              },
-
-              p4_avgTime: {
-                $avg: {
-                  $cond: [
-                    {
-                      $and: [
-                        {
-                          $gte: [
-                            "$call_time",
-                            eightDaysAgo,
-                          ],
-                        },
-
-                        {
-                          $lt: [
-                            "$call_time",
-                            fourDaysAgo,
-                          ],
-                        },
-
-                        {
-                          $ne: [
-                            {
-                              $dayOfWeek:
-                                "$call_time",
-                            },
-                            1,
-                          ],
-                        },
-                      ],
-                    },
-                    "$duration_seconds",
-                    null,
-                  ],
-                },
-              },
-            },
-          },
-        ],
-
-        // ----------------------------------------------
-        // TOTAL COUNT
-        // ----------------------------------------------
-
-        totalCount: [
-          {
-            $count: "count",
-          },
-        ],
-      },
-    });
-
-    // --------------------------------------------------
-    // EXECUTE
-    // --------------------------------------------------
-
-    const result = await db
-      .collection("call_logs")
-      .aggregate(pipeline)
-      .toArray();
-
-    const rows = result[0]?.data || [];
-
-    const total =
-      result[0]?.totalCount?.[0]?.count || 0;
-
-    // --------------------------------------------------
-    // TREND CALCULATION
-    // --------------------------------------------------
-
-    const calcTrend = (current, previous) => {
-      const cur = current || 0;
-      const prev = previous || 0;
-
-      if (prev > 0) {
-        return Number(
-          (
-            ((cur - prev) / prev) *
-            100
-          ).toFixed(2)
-        );
-      }
-
-      if (cur > 0) {
-        return 100;
-      }
-
-      return 0;
-    };
-
-    const rawStats =
-      result[0]?.stats?.[0] || {};
-
-    const stats = {
-      totalCalls: {
-        count: rawStats.totalCalls || 0,
-        trend: calcTrend(
-          rawStats.c4_total,
-          rawStats.p4_total
-        ),
-      },
-
-      incomingCalls: {
-        count:
-          rawStats.incomingCalls || 0,
-
-        trend: calcTrend(
-          rawStats.c4_incoming,
-          rawStats.p4_incoming
-        ),
-      },
-
-      outgoingCalls: {
-        count:
-          rawStats.outgoingCalls || 0,
-
-        trend: calcTrend(
-          rawStats.c4_outgoing,
-          rawStats.p4_outgoing
-        ),
-      },
-
-      missedCalls: {
-        count:
-          rawStats.missedCalls || 0,
-
-        trend: calcTrend(
-          rawStats.c4_missed,
-          rawStats.p4_missed
-        ),
-      },
-
-      unregisteredCalls: {
-        count:
-          rawStats.unregisteredCalls || 0,
-
-        trend: calcTrend(
-          rawStats.c4_unregistered,
-          rawStats.p4_unregistered
-        ),
-      },
-
-      averageCallTime: {
-        count: Number(
-          (
-            rawStats.averageCallTime || 0
-          ).toFixed(2)
-        ),
-
-        trend: calcTrend(
-          rawStats.c4_avgTime,
-          rawStats.p4_avgTime
-        ),
+    const notSunday = {
+      $match: {
+        $expr: { $ne: [{ $dayOfWeek: { date: "$call_time", timezone: TZ } }, 1] },
       },
     };
 
-    // --------------------------------------------------
-    // ADD COUNSELLOR ID TO RESPONSE
-    // --------------------------------------------------
+    const sortField = sortFields[sortBy] || "call_time";
+    const sortStage = { $sort: { [sortField]: sortOrder, _id: sortOrder } };
+    const pageStages = [{ $skip: (page - 1) * pageSize }, { $limit: pageSize }];
 
-    rows.forEach((row) => {
-      row.counsellorId = id;
-    });
+    // The lead is needed before paging only when filtering or sorting by it
+    const needsLeadFirst = leadStages.length > 0 || sortField.startsWith("lead.");
+    const dataMatch = hasRange
+      ? { $and: [baseMatch, { call_time: range }] }
+      : baseMatch;
 
-    // --------------------------------------------------
-    // RESPONSE
-    // --------------------------------------------------
+    const dataPipeline = needsLeadFirst
+      ? [{ $match: dataMatch }, ...leadLookup, ...leadStages, sortStage, ...pageStages]
+      : [{ $match: dataMatch }, sortStage, ...pageStages, ...leadLookup];
+
+    // Stats also read the trend windows, which may fall outside the selected range
+    const statsMatch = hasRange
+      ? { ...baseMatch, $or: [{ call_time: range }, { call_time: { $gte: eightDaysAgo } }] }
+      : baseMatch;
+
+    const statsPipeline = [
+      { $match: statsMatch },
+      ...leadLookup,
+      ...leadStages,
+      {
+        $facet: {
+          stats: [rangeStage, statsGroup],
+          current: [
+            { $match: { call_time: { $gte: fourDaysAgo } } },
+            notSunday,
+            statsGroup,
+          ],
+          previous: [
+            { $match: { call_time: { $gte: eightDaysAgo, $lt: fourDaysAgo } } },
+            notSunday,
+            statsGroup,
+          ],
+        },
+      },
+    ];
+
+    const client = await clientPromise;
+    const callLogs = client.db("sales").collection("call_logs");
+
+    const [rows, [result]] = await Promise.all([
+      callLogs.aggregate(dataPipeline, { allowDiskUse: true }).toArray(),
+      callLogs.aggregate(statsPipeline, { allowDiskUse: true }).toArray(),
+    ]);
+
+    const totals = result?.stats?.[0] || {};
+    const current = result?.current?.[0] || {};
+    const previous = result?.previous?.[0] || {};
+
+    const keys = [
+      "totalCalls", "averageCallTime", "totalCallTime", "incomingCalls",
+      "outgoingCalls", "missedCalls", "rejectedCalls", "otherCalls",
+      "unregisteredCalls",
+    ];
+    const stats = Object.fromEntries(
+      keys.map((key) => [
+        key,
+        {
+          count: Number((totals[key] || 0).toFixed(2)),
+          trend: calcTrend(current[key] || 0, previous[key] || 0),
+        },
+      ])
+    );
+
+    const total = totals.totalCalls || 0;
+    const totalPages = Math.ceil(total / pageSize);
 
     return NextResponse.json({
       success: true,
-
       counsellorId: id,
-
       stats,
-
       page,
-
       pageSize,
-
       total,
-
-      totalPages: Math.ceil(
-        total / pageSize
-      ),
-
-      hasNextPage:
-        page <
-        Math.ceil(total / pageSize),
-
-      hasPreviousPage:
-        page > 1,
-
-      data: rows,
+      totalPages,
+      hasNextPage: page < totalPages,
+      hasPreviousPage: page > 1,
+      data: rows.map((row) => ({ ...row, counsellorId: id })),
     });
   } catch (error) {
-    console.error(
-      "Call logs API error:",
-      error
-    );
-
+    console.error("Call logs API error:", error);
     return NextResponse.json(
-      {
-        success: false,
-        message: error.message,
-      },
-      {
-        status: 500,
-      }
+      { success: false, message: error.message },
+      { status: 500 }
     );
   }
 }
