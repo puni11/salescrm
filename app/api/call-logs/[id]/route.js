@@ -245,7 +245,7 @@ export async function GET(req, { params }) {
     });
   } catch (error) {
     console.error("Call logs API error:", error);
-    return NextResponse.json(
+    return NextResponse.json( 
       { success: false, message: error.message },
       { status: 500 }
     );
