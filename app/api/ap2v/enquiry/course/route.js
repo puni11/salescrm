@@ -172,7 +172,7 @@ export async function POST(req) {
         _id: new ObjectId(
           "6a50991f338a623acd94650a"
         ),
-        name: "Neelanshu",
+        name: "Nilay Sharma",
       },
 
       referer: req.headers.get("referer") || "",
