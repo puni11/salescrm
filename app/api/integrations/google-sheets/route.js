@@ -112,7 +112,7 @@ export async function POST(req) {
     try {
       const result = await saveEnquiry(db, {
         formType: "course",
-        form: "google_sheets",
+        form: "ap2v",
 
         name,
         phone,
@@ -121,11 +121,11 @@ export async function POST(req) {
         message,
         course,
         city,
-
-        from: "google_sheets",
+        source:"Facebook Ad",
+        from: "ap2v",
 
         sourceKey,
-        sourceType: "google_sheets",
+        sourceType: "ads",
         sourceSpreadsheetId: clean(body.spreadsheetId),
         sourceSheetId: clean(body.sheetId),
         sourceRow: Number(body.rowNumber) || null,
