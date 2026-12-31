@@ -28,6 +28,8 @@ import {
   FileText,
 } from "lucide-react";
 import BulkWhatsAppModal from "../BulkWhatsAppModal";
+import { BadDebtList, BadDebtSection } from "../batches/BadDepts";
+import Link from "next/link";
 
 const TABS = ["Overview", "Students", "Tools Planing", "Trainers"];
 
@@ -55,6 +57,7 @@ const STATUS_COLOR = {
   partial: "yellow",
   due: "red",
   pending: "yellow",
+  baddebt: "red",
 };
 
 const inputClass =
@@ -1124,6 +1127,23 @@ export default function BatchDetails({ batchId, onBack, session }) {
     });
 
   // Mark a batch tool completed once. It applies to every student enrolled in it.
+
+    const markBadDebt = (student) =>
+    ask({
+      title: "Mark as bad debt?",
+      message: `${money(student.balanceDue)} remaining for ${student.name} will move to bad debts. You can revert this later.`,
+      confirmLabel: `Mark ${money(student.balanceDue)}`,
+      danger: true,
+      onConfirm: () => saveAction({ action: "mark_bad_debt", studentId: student.studentId }),
+    });
+
+  const revertBadDebt = (student) =>
+    ask({
+      title: "Revert bad debt?",
+      message: `${money(student.badDebt)} will return to the remaining balance of ${student.name}.`,
+      confirmLabel: "Revert",
+      onConfirm: () => saveAction({ action: "revert_bad_debt", studentId: student.studentId }),
+    });
   const completeBatchTool = (tool) => {
     const enrolled = students.filter((s) => (s.toolIds || []).includes(tool.id));
     const finishing = enrolled.filter(
@@ -1419,6 +1439,7 @@ export default function BatchDetails({ batchId, onBack, session }) {
                     <Callout icon={IndianRupee} label="Total fees" value={money(financials.totalFees)} />
                     <Callout icon={Wallet} label="Collected" value={money(financials.totalPaid)} />
                     <Callout icon={IndianRupee} label="Balance due" value={money(financials.totalBalance)} />
+                    <Callout icon={IndianRupee} label="Bad debt" value={money(financials.totalBadDebt)} />
                     <Callout
                       icon={Award}
                       label="Certifications sold"
@@ -1435,7 +1456,9 @@ export default function BatchDetails({ batchId, onBack, session }) {
                 )}
                 <Callout icon={CalendarCheck} label="Sessions done" value={`${sessionsDone} / ${visibleSessions.length}`} />
               </section>
-
+{role === "admin" && (
+  <BadDebtList students={students} onRevert={revertBadDebt} onOpen={openStudent} />
+)}
               {canViewFinancials && certGroups.length > 0 && (
                 <section>
                   <SectionTitle
@@ -2037,6 +2060,9 @@ export default function BatchDetails({ batchId, onBack, session }) {
           onEditNotes={openStudentNotes}
           onSetCertification={openCertification}
           onRemoveCertification={removeCertification}
+          canBadDebt={role === "admin"}
+          onMarkBadDebt={markBadDebt}
+          onRevertBadDebt={revertBadDebt}
         />
       )}
 
@@ -2636,6 +2662,9 @@ function StudentDetailsDrawer({
   onEditNotes,
   onSetCertification,
   onRemoveCertification,
+    canBadDebt,
+  onMarkBadDebt,
+  onRevertBadDebt,
 }) {
   const fees = feeBreakdown(student, cert);
 
@@ -2663,7 +2692,7 @@ function StudentDetailsDrawer({
               {student.name?.charAt(0)?.toUpperCase() || "S"}
             </span>
             <div className="min-w-0">
-              <h2 className="truncate text-base font-semibold">{student.name}</h2>
+              <Link href={`/leads/details/${student.studentId}`} className="truncate text-base font-semibold">{student.name}</Link>
               <p className={`truncate text-xs ${muted}`}>{batchName}</p>
             </div>
           </div>
@@ -2780,7 +2809,9 @@ function StudentDetailsDrawer({
               )}
             </DrawerSection>
           )}
-
+{canBadDebt && (
+            <BadDebtSection student={student} onMark={onMarkBadDebt} onRevert={onRevertBadDebt} />
+          )}
           {/* Notes */}
           <DrawerSection
             title="Notes"
@@ -3365,7 +3396,14 @@ function StudentTable({
 </td>
                     <td className="px-3 py-2.5 text-right font-medium tabular-nums">{money(fees.totalFee)}</td>
                     <td className="px-3 py-2.5 text-right tabular-nums text-[#2f7d5b]">{money(fees.paidFee)}</td>
-                    <td className="px-3 py-2.5 text-right tabular-nums text-[#c4554d]">{money(fees.balance)}</td>
+                    <td className="px-3 py-2.5 text-right tabular-nums text-[#c4554d]">
+  {money(fees.balance)}
+  {student.badDebt > 0 && (
+    <div className="mt-1">
+      <Tag color="red">Bad debt {money(student.badDebt)}</Tag>
+    </div>
+  )}
+</td>
                   </>
                 )}
                 {(!readOnly || allowFeeActions) && (

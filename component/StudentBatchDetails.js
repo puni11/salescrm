@@ -204,8 +204,10 @@ export default function StudentBatchDetails({ id }) {
     );
   }, [activeAssignment]);
 
-  const selectedRemaining = Math.max(
-    (Number(activeAssignment?.totalFee) || 0) - selectedPaid,
+   const selectedRemaining = Math.max(
+    (Number(activeAssignment?.totalFee) || 0) -
+      selectedPaid -
+      (Number(activeAssignment?.badDebt) || 0),
     0
   );
 
@@ -267,16 +269,12 @@ export default function StudentBatchDetails({ id }) {
 
     const amount = Number(paymentAmount);
 
-    const remaining = Math.max(
-      (Number(activeAssignment.totalFee) || 0) - selectedPaid,
-      0
-    );
 
     if (!Number.isFinite(amount) || amount <= 0) {
       return window.alert("Enter a valid payment amount.");
     }
 
-    if (amount > remaining) {
+    if (amount > selectedRemaining) {
       return window.alert(
         `Payment cannot exceed the remaining balance of ${money(remaining)}.`
       );
@@ -454,18 +452,17 @@ export default function StudentBatchDetails({ id }) {
 
       {/* Overall fee summary */}
       {batchSummary && (
-        <div className="mb-6 grid grid-cols-3 divide-x divide-[#E9E9E7] rounded-md border border-[#E9E9E7]">
+        <div
+          className={`mb-6 grid divide-x divide-[#E9E9E7] rounded-md border border-[#E9E9E7] ${
+            batchSummary.badDebt > 0 ? "grid-cols-2 sm:grid-cols-4" : "grid-cols-3"
+          }`}
+        >
           <Stat label="Total fee" value={money(batchSummary.totalFee)} />
-          <Stat
-            label="Paid"
-            value={money(batchSummary.paidFee)}
-            tone="text-[#1C7C45]"
-          />
-          <Stat
-            label="Balance"
-            value={money(batchSummary.balanceDue)}
-            tone="text-[#C05A36]"
-          />
+          <Stat label="Paid" value={money(batchSummary.paidFee)} tone="text-[#1C7C45]" />
+          <Stat label="Balance" value={money(batchSummary.balanceDue)} tone="text-[#C05A36]" />
+          {batchSummary.badDebt > 0 && (
+            <Stat label="Bad debt" value={money(batchSummary.badDebt)} tone="text-[#5D1715]" />
+          )}
         </div>
       )}
 
@@ -540,9 +537,13 @@ export default function StudentBatchDetails({ id }) {
                   <td className="px-3 py-3 text-right tabular-nums text-[#1C7C45]">
                     {money(a.paidFee)}
                   </td>
-
                   <td className="px-3 py-3 text-right tabular-nums text-[#C05A36]">
                     {money(a.balanceDue)}
+                    {a.badDebt > 0 && (
+                      <p className="mt-0.5 text-xs text-[#5D1715]">
+                        Bad debt {money(a.badDebt)}
+                      </p>
+                    )}
                   </td>
 
                   <td className="px-3 py-3">
@@ -907,12 +908,14 @@ function BatchDrawer({
                 </Tag>
               )}
 
-              <button
-                onClick={onAddPayment}
-                className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[#2383E2] px-3 text-sm font-medium text-white transition-colors hover:bg-[#0F6FCC]"
-              >
-                <Plus size={14} /> Add payment
-              </button>
+               {assignment.balanceDue > 0 && (
+                <button
+                  onClick={onAddPayment}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[#2383E2] px-3 text-sm font-medium text-white transition-colors hover:bg-[#0F6FCC]"
+                >
+                  <Plus size={14} /> Add payment
+                </button>
+              )}
 
               <button
                 onClick={onSetReminder}
@@ -965,6 +968,15 @@ function BatchDrawer({
 
         {/* Tab content */}
         <div className="min-h-0 overflow-y-auto px-5 pb-10 pt-5 sm:px-8">
+                    {assignment.badDebt > 0 && (
+            <div className="mb-5 rounded-md bg-[#FFE2DD] p-4 text-[#5D1715]">
+              <p className="text-xs">Bad debt</p>
+              <p className="text-xl font-semibold">{money(assignment.badDebt)}</p>
+              <p className="text-xs">
+                Marked on {formatDate(assignment.badDebtMarkedAt)}
+              </p>
+            </div>
+          )}
           {activeTab === "overview" && (
             <>
               <div className="space-y-0.5">
