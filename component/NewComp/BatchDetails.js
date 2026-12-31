@@ -3251,6 +3251,7 @@ function StudentTable({
             )}
             <th className="px-3 py-2 font-normal">Student</th>
             <th className="px-3 py-2 font-normal">Learning</th>
+            <th className="px-3 py-2 font-normal">Counsellor</th>
             {hideFinancials ? (
               <th className="px-3 py-2 font-normal">Tools</th>
             ) : (
@@ -3306,10 +3307,18 @@ function StudentTable({
                     <Tag color={student.mode === "selected_tools" ? "purple" : "blue"}>
                       {student.mode === "selected_tools" ? "Selected tools" : "Full course"}
                     </Tag>
+                    {student.isOldStudent && <Tag color="yellow">
+                      {student.isOldStudent && "Old Student"}
+                    </Tag>}
                     {student.batchCompleted && (
                       <Tag color="green"><Check size={12} /> Completed</Tag>
                     )}
                     {student.jobGuarantee && <Tag color="green">Job guarantee</Tag>}
+                  </div>
+                </td>
+                 <td className="px-3 py-2.5">
+                  <div className="flex flex-wrap items-start gap-1">
+                    {student.counsellorName ? student.counsellorName : 'Direct'}
                   </div>
                 </td>
                 {hideFinancials ? (

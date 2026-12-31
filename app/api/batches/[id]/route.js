@@ -140,16 +140,20 @@ async function getDb() {
 // GET: Complete batch details
 // =====================================================
 
+// Keep your existing imports here (NextResponse, getServerSession, authOptions,
+// ObjectId, getDb, COLLECTIONS, str, toObjectId, fail, batchCompletionMap,
+// completionSummary, paymentSummary)
+
 export async function GET(request, { params }) {
   try {
-    const session  =  await getServerSession(authOptions)
-    if(!session){
+    const session = await getServerSession(authOptions);
+    if (!session) {
       return NextResponse.json({
         success: false,
-        message:
-          "Access Denied",
-      }); 
+        message: "Access Denied",
+      });
     }
+
     const { id } = await params;
     const batchObjectId = toObjectId(id);
 
@@ -206,12 +210,13 @@ export async function GET(request, { params }) {
       ]),
     ].filter(ObjectId.isValid);
 
-    // Collect demo lead IDs
+    // Collect dm IDs (demo leads + students)
     const leadIds = [
-      ...new Set(
-        demoRequests.map((item) => str(item.leadId)).filter(ObjectId.isValid)
-      ),
-    ];
+      ...new Set([
+        ...demoRequests.map((item) => str(item.leadId)),
+        ...studentIds,
+      ]),
+    ].filter(ObjectId.isValid);
 
     // Fetch all related data
     const [students, tools, trainers, course, leads] = await Promise.all([
@@ -219,9 +224,7 @@ export async function GET(request, { params }) {
         ? db
             .collection(COLLECTIONS.students)
             .find({
-              _id: {
-                $in: studentIds.map((sid) => new ObjectId(sid)),
-              },
+              _id: { $in: studentIds.map((sid) => new ObjectId(sid)) },
             })
             .toArray()
         : [],
@@ -230,9 +233,7 @@ export async function GET(request, { params }) {
         ? db
             .collection(COLLECTIONS.tools)
             .find({
-              _id: {
-                $in: toolIds.map((tid) => new ObjectId(tid)),
-              },
+              _id: { $in: toolIds.map((tid) => new ObjectId(tid)) },
             })
             .toArray()
         : [],
@@ -241,9 +242,7 @@ export async function GET(request, { params }) {
         ? db
             .collection(COLLECTIONS.trainers)
             .find({
-              _id: {
-                $in: trainerIds.map((tid) => new ObjectId(tid)),
-              },
+              _id: { $in: trainerIds.map((tid) => new ObjectId(tid)) },
             })
             .toArray()
         : [],
@@ -251,18 +250,14 @@ export async function GET(request, { params }) {
       batch.courseId && ObjectId.isValid(str(batch.courseId))
         ? db
             .collection(COLLECTIONS.courses)
-            .findOne({
-              _id: new ObjectId(str(batch.courseId)),
-            })
+            .findOne({ _id: new ObjectId(str(batch.courseId)) })
         : null,
 
       leadIds.length
         ? db
             .collection("dm")
             .find({
-              _id: {
-                $in: leadIds.map((leadId) => new ObjectId(leadId)),
-              },
+              _id: { $in: leadIds.map((leadId) => new ObjectId(leadId)) },
             })
             .project({
               name: 1,
@@ -286,18 +281,11 @@ export async function GET(request, { params }) {
     const studentMap = new Map(
       students.map((student) => [str(student._id), student])
     );
-
-    const toolMap = new Map(
-      tools.map((tool) => [str(tool._id), tool])
-    );
-
+    const toolMap = new Map(tools.map((tool) => [str(tool._id), tool]));
     const trainerMap = new Map(
       trainers.map((trainer) => [str(trainer._id), trainer])
     );
-
-    const leadMap = new Map(
-      leads.map((lead) => [str(lead._id), lead])
-    );
+    const leadMap = new Map(leads.map((lead) => [str(lead._id), lead]));
 
     // Completion map
     const completionMap = batchCompletionMap(batch);
@@ -334,10 +322,10 @@ export async function GET(request, { params }) {
       const studentId = str(assignment.studentId);
       const student = studentMap.get(studentId);
 
-      const completion = completionSummary(
-        assignment,
-        completionMap
-      );
+      // Counsellor from dm (dm _id is the same as studentId)
+      const counsellor = leadMap.get(studentId)?.assignedTo;
+
+      const completion = completionSummary(assignment, completionMap);
 
       const assignedToolIds = (assignment.toolIds || []).map(str);
 
@@ -378,10 +366,10 @@ export async function GET(request, { params }) {
         studentStatus: student?.status || "",
         course: student?.course || "",
 
-        assignedAt:
-          assignment.assignedAt ||
-          assignment.createdAt ||
-          null,
+        counsellorId: counsellor?._id ? str(counsellor._id) : "",
+        counsellorName: counsellor?.name || "",
+
+        assignedAt: assignment.assignedAt || assignment.createdAt || null,
 
         mode: assignment.mode || "full_course",
 
@@ -393,10 +381,7 @@ export async function GET(request, { params }) {
         toolIds: assignedToolIds,
 
         // Student notes stored on the batch assignment
-        notes:
-          typeof assignment.notes === "string"
-            ? assignment.notes
-            : "",
+        notes: typeof assignment.notes === "string" ? assignment.notes : "",
 
         batchCompleted: completion.batchCompleted,
         batchCompletedAt: completion.batchCompletedAt,
@@ -415,16 +400,8 @@ export async function GET(request, { params }) {
         id: str(demo._id),
         leadId,
 
-        leadName:
-          lead?.name ||
-          demo.leadName ||
-          "Unknown lead",
-
-        leadEmail:
-          lead?.email ||
-          demo.leadEmail ||
-          "",
-
+        leadName: lead?.name || demo.leadName || "Unknown lead",
+        leadEmail: lead?.email || demo.leadEmail || "",
         leadPhone: lead?.phone
           ? String(lead.phone)
           : demo.leadPhone
@@ -461,12 +438,10 @@ export async function GET(request, { params }) {
       (sum, student) => sum + student.totalFee,
       0
     );
-
     const totalPaid = formattedStudents.reduce(
       (sum, student) => sum + student.paidFee,
       0
     );
-
     const totalBalance = formattedStudents.reduce(
       (sum, student) => sum + student.balanceDue,
       0
@@ -476,7 +451,7 @@ export async function GET(request, { params }) {
     const formattedBatch = {
       id: str(batch._id),
       name: batch.name || "",
-      notes:batch.notes || "",
+      notes: batch.notes || "",
       courseId: str(batch.courseId),
       courseName: course?.name || "Unknown course",
 
@@ -500,30 +475,22 @@ export async function GET(request, { params }) {
         };
       }),
 
-      toolTrainerAssignments: (
-        batch.toolTrainerAssignments || []
-      ).map((item) => ({
-        toolId: str(item.toolId),
-        trainerId: str(item.trainerId),
-
-        toolName:
-          toolMap.get(str(item.toolId))?.name || "Unknown tool",
-
-        trainerName:
-          trainerMap.get(str(item.trainerId))?.name ||
-          "Unknown trainer",
-      })),
+      toolTrainerAssignments: (batch.toolTrainerAssignments || []).map(
+        (item) => ({
+          toolId: str(item.toolId),
+          trainerId: str(item.trainerId),
+          toolName: toolMap.get(str(item.toolId))?.name || "Unknown tool",
+          trainerName:
+            trainerMap.get(str(item.trainerId))?.name || "Unknown trainer",
+        })
+      ),
 
       demoRequests: formattedDemoRequests,
       demoRequestCount: formattedDemoRequests.length,
 
       ...(session?.user?.role === "admin" && {
-    financials: {
-      totalFees,
-      totalPaid,
-      totalBalance,
-    },
-  }),
+        financials: { totalFees, totalPaid, totalBalance },
+      }),
 
       createdAt: batch.createdAt || null,
       updatedAt: batch.updatedAt || null,
@@ -536,13 +503,9 @@ export async function GET(request, { params }) {
   } catch (error) {
     console.error("Get batch details error:", error);
 
-    return fail(
-      error.message || "Failed to fetch batch details",
-      500
-    );
+    return fail(error.message || "Failed to fetch batch details", 500);
   }
 }
-
 // =====================================================
 // PATCH: Edit batch, student assignment, complete tools,
 // or remove items.
